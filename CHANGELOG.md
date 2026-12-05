@@ -193,8 +193,8 @@ The changes to Hive that no release contains yet, in the shape of
   run, with descriptor 3 on that standard error, and sends qory run's stdout and stderr
   to the journal only. So the machine log, which is the vendor's console text, contains
   the start script's lines and qory run's status and error lines, and the output of the
-  agent, the setup and the prebuild stays in the journal. Before, the start script's
-  lines and all of qory run's output reached the journal only.
+  agent, the setup and the build of the environment image stays in the journal. Before,
+  the start script's lines and all of qory run's output reached the journal only.
 - The line that the start script prints when `qory run` exits with an error points to
   the machine log. Before, it read "Read the lines of qory run in the journal of
   qory-machine.service for the cause", and that journal is gone once the machine is
