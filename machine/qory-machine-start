@@ -85,7 +85,7 @@
 # qory run gets QORY_STATUS_FD=3, and descriptor 3 is the script's stderr, so qory run's
 # status and error lines reach the console and the machine log. qory run's stdout and
 # stderr go to the script's stdout, which reaches the journal only: the output of the
-# agent, the setup and the prebuild stays out of the machine log.
+# agent, the setup and the build of the environment image stays out of the machine log.
 #
 # qory-machine.service needs systemd 246 or later. From that version, systemd-notify
 # waits until systemd has processed READY (a synchronous barrier) before it exits, so
