@@ -96,9 +96,10 @@ The changes to Hive that no release contains yet, in the shape of
 - The AWS EC2 adapter sets the root volume's performance from three optional members
   of `aws-ec2.json`: `root_volume_initialization_rate`, default 300 MiB/s, 0 or 100 to
   300, where 0 turns it off; `root_volume_throughput`, default 500 MiB/s, 125 to 2000
-  and at most `root_volume_iops` / 4; and `root_volume_iops`, default 6000, 3000 to
-  80000. `check` and `make` fail with the kind `defect` when `root_volume_iops` is above
-  500 per GiB of the root volume.
+  and at most the IOPS / 4; and `root_volume_iops`, default 6000, 3000 to 80000. On a
+  root volume smaller than 12 GiB, the default IOPS are 500 per GiB, at least 3000.
+  `check` and `make` fail with the kind `defect` when a value set in `aws-ec2.json` is
+  above what gp3 allows for the root volume: 500 IOPS per GiB, and 1 MiB/s per 4 IOPS.
 - After the steps file, the machine's start script starts a background job that waits
   up to 3 minutes for the boot to finish, then prints the output of
   `systemd-analyze critical-chain docker.service` to the console, with a time limit of
@@ -280,9 +281,6 @@ The changes to Hive that no release contains yet, in the shape of
 - Remove `max_root_gib` from `aws-ec2.json`, and remove the `ec2:VolumeSize` condition
   from the `LaunchVolume` statement of the instance role's policy. With the condition,
   `make` fails with `UnauthorizedOperation` for a disk above its value.
-- With an image whose root volume is smaller than 12 GiB, set `root_volume_iops` in
-  `aws-ec2.json` to at most 500 per GiB of it. With the default of 6000, `check` fails
-  with the kind `defect`.
 - Remove `sizes` from `aws-ec2.json`. With it, `check` and `make` fail, and the error
   starts with the fix.
 - Add `ec2:DescribeInstanceTypes`, `ec2:DescribeInstanceTypeOfferings` and

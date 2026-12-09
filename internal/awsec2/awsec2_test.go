@@ -2,6 +2,7 @@ package awsec2
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -766,55 +767,77 @@ func imageOf(size int32) func(*ec2.DescribeImagesInput) (*ec2.DescribeImagesOutp
 	}
 }
 
-// TestRootIOPSPerGiB pins the bound of 500 IOPS per GiB of the root volume, and 3000 at
-// any size: check tests the image's root volume, and make the volume it would start,
-// the larger of the spec's disk and the image's root volume. Above the bound, each
-// fails with the kind defect before any RunInstances.
-func TestRootIOPSPerGiB(t *testing.T) {
+// TestRootVolumeSize pins the IOPS and throughput of the root volume for its size:
+// check uses the image's root volume, and make the volume it starts, the larger of the
+// spec's disk and the image's root volume. Without settings, the IOPS are 6000, or 500
+// per GiB on a smaller volume and never below 3000, and the throughput 500 MiB/s, so
+// they never fail. A set value above what gp3 allows for the volume fails with the
+// kind defect before any RunInstances.
+func TestRootVolumeSize(t *testing.T) {
+	const iopsTo4000 = "Set root_volume_iops in aws-ec2.json to at most 4000: the root volume has 8 GiB, and gp3 allows 500 IOPS per GiB"
 	for _, tc := range []struct {
-		name      string
-		imageGiB  int32
-		disk      int
-		iops      int
-		checkFail string
-		makeFail  string
+		name, members      string
+		imageGiB           int32
+		disk               int
+		iops, throughput   int32
+		checkFail          string
+		makeFail           string
+		makeIOPS, makeMiBs int32
 	}{
-		{name: "default IOPS on 12 GiB", imageGiB: 12, disk: 8, iops: 6000},
-		{name: "3000 IOPS on 1 GiB", imageGiB: 1, disk: 1, iops: 3000},
-		{name: "15000 IOPS on 30 GiB", imageGiB: 30, disk: 8, iops: 15000},
+		{name: "no settings on 10 GiB", imageGiB: 10, disk: 8, iops: 5000, throughput: 500},
+		{name: "no settings on 1 GiB", imageGiB: 1, disk: 1, iops: 3000, throughput: 500},
+		{name: "no settings on 12 GiB", imageGiB: 12, disk: 8, iops: 6000, throughput: 500},
+		{name: "no settings on 30 GiB", imageGiB: 30, disk: 8, iops: 6000, throughput: 500},
+		{name: "no settings, a larger disk", imageGiB: 8, disk: 10, iops: 4000, throughput: 500, makeIOPS: 5000},
+		{name: "IOPS set, no throughput", members: `"root_volume_iops": 3000`, imageGiB: 1, disk: 1, iops: 3000, throughput: 500},
+		{name: "3000 IOPS on 1 GiB", members: `"root_volume_throughput": 125, "root_volume_iops": 3000`, imageGiB: 1, disk: 1, iops: 3000, throughput: 125},
+		{name: "15000 IOPS on 30 GiB", members: `"root_volume_throughput": 125, "root_volume_iops": 15000`, imageGiB: 30, disk: 8, iops: 15000, throughput: 125},
+		{name: "6000 IOPS set on 8 GiB", members: `"root_volume_iops": 6000`, imageGiB: 8, disk: 8, checkFail: iopsTo4000, makeFail: iopsTo4000},
+		{name: "6000 IOPS set, a disk larger than the image", members: `"root_volume_iops": 6000`, imageGiB: 8, disk: 12, checkFail: iopsTo4000, makeIOPS: 6000},
 		{
-			name: "default IOPS on 8 GiB", imageGiB: 8, disk: 8, iops: 6000,
-			checkFail: "Set root_volume_iops in aws-ec2.json to at most 4000: the root volume has 8 GiB, and gp3 allows 500 IOPS per GiB",
-			makeFail:  "Set root_volume_iops in aws-ec2.json to at most 4000: the root volume has 8 GiB, and gp3 allows 500 IOPS per GiB",
-		},
-		{
-			name: "a disk larger than the image", imageGiB: 8, disk: 12, iops: 6000,
-			checkFail: "Set root_volume_iops in aws-ec2.json to at most 4000: the root volume has 8 GiB, and gp3 allows 500 IOPS per GiB",
-		},
-		{
-			name: "15001 IOPS on 30 GiB", imageGiB: 30, disk: 8, iops: 15001,
+			name: "15001 IOPS on 30 GiB", members: `"root_volume_iops": 15001`, imageGiB: 30, disk: 8,
 			checkFail: "Set root_volume_iops in aws-ec2.json to at most 15000: the root volume has 30 GiB, and gp3 allows 500 IOPS per GiB",
 			makeFail:  "Set root_volume_iops in aws-ec2.json to at most 15000: the root volume has 30 GiB, and gp3 allows 500 IOPS per GiB",
 		},
+		{
+			name: "throughput set on 7 GiB", members: `"root_volume_throughput": 1000`, imageGiB: 7, disk: 7,
+			checkFail: "Set root_volume_throughput in aws-ec2.json to at most 875, or set root_volume_iops: the root volume has 7 GiB, so it gets 3500 IOPS, and gp3 allows 1 MiB/s per 4 IOPS",
+			makeFail:  "Set root_volume_throughput in aws-ec2.json to at most 875, or set root_volume_iops: the root volume has 7 GiB, so it gets 3500 IOPS, and gp3 allows 1 MiB/s per 4 IOPS",
+		},
 	} {
-		path := writeSettings(t, withMembers(fmt.Sprintf(`"root_volume_throughput": 125, "root_volume_iops": %d`, tc.iops)))
-		for _, c := range []struct{ command, request, fail string }{
-			{"check", `{"version": 1}`, tc.checkFail},
-			{"make", makeRequest(1, 1024, tc.disk, false, testData), tc.makeFail},
+		doc := validSettings
+		if tc.members != "" {
+			doc = withMembers(tc.members)
+		}
+		path := writeSettings(t, doc)
+		for _, c := range []struct {
+			command, request, fail string
+			iops                   int32
+		}{
+			{"check", `{"version": 1}`, tc.checkFail, tc.iops},
+			{"make", makeRequest(1, 1024, tc.disk, false, testData), tc.makeFail, cmp.Or(tc.makeIOPS, tc.iops)},
 		} {
 			f := world()
 			f.image = imageOf(tc.imageGiB)
 			h, _, _ := testHandler(f)
 			status, out := serve(t, h, c.command, path, c.request)
-			if c.fail == "" {
-				if status != adapterio.ExitOK {
-					t.Errorf("%s: %s: exit status %d, output %q", tc.name, c.command, status, out)
+			if c.fail != "" {
+				wantFailure(t, status, out, contracts.FailureDefect, c.fail)
+				if len(f.runs) != 0 {
+					t.Errorf("%s: %s: %d RunInstances calls, want none", tc.name, c.command, len(f.runs))
 				}
 				continue
 			}
-			wantFailure(t, status, out, contracts.FailureDefect, c.fail)
-			if len(f.runs) != 0 {
-				t.Errorf("%s: %s: %d RunInstances calls, want none", tc.name, c.command, len(f.runs))
+			if status != adapterio.ExitOK || len(f.runs) == 0 {
+				t.Errorf("%s: %s: exit status %d, output %q, %d RunInstances calls", tc.name, c.command, status, out, len(f.runs))
+				continue
+			}
+			throughput := cmp.Or(tc.throughput, 500)
+			for _, in := range f.runs {
+				ebs := in.BlockDeviceMappings[0].Ebs
+				if aws.ToInt32(ebs.Iops) != c.iops || aws.ToInt32(ebs.Throughput) != throughput {
+					t.Errorf("%s: %s: IOPS %d and throughput %d, want %d and %d", tc.name, c.command, aws.ToInt32(ebs.Iops), aws.ToInt32(ebs.Throughput), c.iops, throughput)
+				}
 			}
 		}
 	}

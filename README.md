@@ -232,10 +232,15 @@ JSON object:
   snapshot to each machine's root volume. Optional, default 300. 0 or 100 to 300. 0
   turns it off: EBS then copies each block at its first read.
 - `root_volume_throughput`: the gp3 throughput of the root volume in MiB/s. Optional,
-  default 500. 125 to 2000, and at most `root_volume_iops` / 4.
-- `root_volume_iops`: the gp3 IOPS of the root volume. Optional, default 6000. 3000 to
-  80000, and at most 500 per GiB of the root volume. `check` tests it against the
-  image's root volume, and `make` against the volume of the machine.
+  default 500, or the IOPS / 4 when that is less. 125 to 2000, and at most the IOPS /
+  4.
+- `root_volume_iops`: the gp3 IOPS of the root volume. Optional, default 6000, or 500
+  per GiB of the root volume when that is less, and at least 3000. 3000 to 80000, and
+  at most 500 per GiB of the root volume.
+
+`check` tests the root volume settings against the image's root volume, and `make`
+against the volume of the machine. A default never fails; a value you set that the
+volume does not allow fails with the kind `defect`.
 
 A tag key has 1 to 128 characters, and a tag value 0 to 256 characters, of letters,
 digits, spaces and `_ . : / = + - @`. A key may not start with `aws:`, and may not be

@@ -114,8 +114,12 @@ func TestMessagesFit(t *testing.T) {
 	}
 	wantFits(t, err.Error())
 
-	// The defect of IOPS above 500 per GiB, with the largest values that fail.
-	wantFits(t, checkIOPS(Settings{RootIOPS: 80000}, 159).Error())
+	// The defects of a root volume setting above what the volume allows, with the
+	// largest values that fail.
+	_, err = rootVolume(Settings{RootIOPS: 80000}, 159)
+	wantFits(t, err.Error())
+	_, err = rootVolume(Settings{RootThroughput: 1500}, 11)
+	wantFits(t, err.Error())
 
 	// The defect of a disk above the largest gp3 volume, with the largest value.
 	spec.DiskGiB = 65536

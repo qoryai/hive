@@ -40,10 +40,12 @@ type Settings struct {
 	// MiB/s: 0, which sends none, or 100 to 300. It is 300 when the member is absent.
 	RootInitRate int
 	// RootThroughput is the gp3 throughput of each machine's root volume in MiB/s: 125
-	// to 2000, and at most RootIOPS / 4. It is 500 when the member is absent.
+	// to 2000, and at most RootIOPS / 4. It is 0 when the member is absent, and
+	// [rootVolume] then sets it for the volume's size.
 	RootThroughput int
-	// RootIOPS is the gp3 IOPS of each machine's root volume: 3000 to 80000. It is 6000
-	// when the member is absent. [checkIOPS] checks it against the volume's size.
+	// RootIOPS is the gp3 IOPS of each machine's root volume: 3000 to 80000. It is 0
+	// when the member is absent, and [rootVolume] then sets it for the volume's size.
+	// [rootVolume] also checks a set value against the volume's size.
 	RootIOPS int
 }
 
@@ -61,7 +63,8 @@ const (
 )
 
 // volumeMember is an optional member of the root volume: its bounds, its value when
-// absent, and its field of Settings. off is set when 0 is a value too.
+// absent, and its field of Settings. off is set when 0 is a value too. An absent value
+// of 0 leaves the value to [rootVolume].
 type volumeMember struct {
 	name      string
 	low, high int
@@ -81,12 +84,19 @@ func (m volumeMember) accepts(v int) bool {
 // IOPS.
 var volumeMembers = []volumeMember{
 	{name: initRateMember, low: 100, high: 300, absent: 300, off: true, field: func(s *Settings) *int { return &s.RootInitRate }},
-	{name: throughputMember, low: 125, high: 2000, absent: 500, field: func(s *Settings) *int { return &s.RootThroughput }},
-	{name: iopsMember, low: minIOPS, high: 80000, absent: 6000, field: func(s *Settings) *int { return &s.RootIOPS }},
+	{name: throughputMember, low: 125, high: 2000, field: func(s *Settings) *int { return &s.RootThroughput }},
+	{name: iopsMember, low: minIOPS, high: 80000, field: func(s *Settings) *int { return &s.RootIOPS }},
 }
 
 // minIOPS is the least IOPS of a gp3 volume, of any size.
 const minIOPS = 3000
+
+// The gp3 IOPS and throughput of a root volume when the settings have none and the
+// volume's size allows them.
+const (
+	defaultIOPS       = 6000
+	defaultThroughput = 500
+)
 
 // iopsPerThroughput is the IOPS that gp3 requires for each MiB/s of throughput.
 const iopsPerThroughput = 4
@@ -131,7 +141,7 @@ const (
 const msgUnknownMember = "Remove every member other than subnet_id, security_group_id, image_id, tags, " + initRateMember + ", " + throughputMember + " and " + iopsMember + " from " + settingsFile + "."
 
 // msgThroughput is the error of a throughput above the IOPS divided by 4.
-const msgThroughput = "Lower " + throughputMember + " or raise " + iopsMember + " in " + settingsFile + ": gp3 allows 1 MiB/s per 4 IOPS, and " + iopsMember + " is 6000 when absent."
+const msgThroughput = "Lower " + throughputMember + " or raise " + iopsMember + " in " + settingsFile + ": gp3 allows 1 MiB/s per 4 IOPS, and " + iopsMember + " is at most 6000 when absent."
 
 var (
 	subnetShape        = regexp.MustCompile(`^subnet-([0-9a-f]{8}|[0-9a-f]{17})$`)
@@ -249,7 +259,11 @@ func ParseSettings(b []byte) (Settings, error) {
 		}
 		*m.field(&s) = v
 	}
-	if s.RootThroughput*iopsPerThroughput > s.RootIOPS {
+	iops := s.RootIOPS
+	if iops == 0 {
+		iops = defaultIOPS
+	}
+	if s.RootThroughput*iopsPerThroughput > iops {
 		return Settings{}, settingsError(msgThroughput)
 	}
 	return s, nil

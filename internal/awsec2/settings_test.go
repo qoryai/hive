@@ -35,8 +35,8 @@ func writeSettings(t *testing.T, doc string) string {
 }
 
 // TestParseSettings pins the settings that ReadSettings returns for a valid document,
-// with the root volume's values for absent members, and the ids of 8 hexadecimal
-// digits.
+// with the root volume's initialization rate of 300 and no IOPS or throughput for
+// absent members, and the ids of 8 hexadecimal digits.
 func TestParseSettings(t *testing.T) {
 	s, err := ReadSettings(writeSettings(t, validSettings))
 	if err != nil {
@@ -47,8 +47,6 @@ func TestParseSettings(t *testing.T) {
 		SecurityGroupID: "sg-0123456789abcdef0",
 		ImageID:         "ami-0123456789abcdef0",
 		RootInitRate:    300,
-		RootThroughput:  500,
-		RootIOPS:        6000,
 	}
 	if !reflect.DeepEqual(s, want) {
 		t.Errorf("settings %+v, want %+v", s, want)
@@ -112,18 +110,20 @@ func withMembers(members string) string {
 
 // TestParseSettingsRootVolume pins the members of the root volume at their bounds: a
 // volume initialization rate of 0, 100 and 300, a throughput of 125 and 2000, IOPS of
-// 3000 and 80000, and a throughput of exactly the IOPS divided by 4.
+// 3000 and 80000, and a throughput of exactly the IOPS divided by 4, or 6000 / 4 when
+// the IOPS are absent. An absent throughput or IOPS is 0.
 func TestParseSettingsRootVolume(t *testing.T) {
 	for _, tc := range []struct {
 		members                string
 		rate, throughput, iops int
 	}{
-		{`"root_volume_initialization_rate": 0`, 0, 500, 6000},
-		{`"root_volume_initialization_rate": 100`, 100, 500, 6000},
-		{`"root_volume_initialization_rate": 300`, 300, 500, 6000},
+		{`"root_volume_initialization_rate": 0`, 0, 0, 0},
+		{`"root_volume_initialization_rate": 100`, 100, 0, 0},
+		{`"root_volume_initialization_rate": 300`, 300, 0, 0},
+		{`"root_volume_iops": 3000`, 300, 0, 3000},
 		{`"root_volume_throughput": 125, "root_volume_iops": 3000`, 300, 125, 3000},
 		{`"root_volume_throughput": 750, "root_volume_iops": 3000`, 300, 750, 3000},
-		{`"root_volume_throughput": 1500`, 300, 1500, 6000},
+		{`"root_volume_throughput": 1500`, 300, 1500, 0},
 		{`"root_volume_throughput": 2000, "root_volume_iops": 80000`, 300, 2000, 80000},
 		{`"root_volume_initialization_rate": 200, "root_volume_throughput": 2000, "root_volume_iops": 8000`, 200, 2000, 8000},
 	} {
@@ -173,7 +173,7 @@ func TestParseSettingsErrors(t *testing.T) {
 	rateRule := "Set root_volume_initialization_rate in " + file + " to 0, which turns it off, or an integer from 100 to 300, in MiB/s."
 	throughputRule := "Set root_volume_throughput in " + file + " to an integer from 125 to 2000, in MiB/s."
 	iopsRule := "Set root_volume_iops in " + file + " to an integer from 3000 to 80000."
-	ratio := "Lower root_volume_throughput or raise root_volume_iops in " + file + ": gp3 allows 1 MiB/s per 4 IOPS, and root_volume_iops is 6000 when absent."
+	ratio := "Lower root_volume_throughput or raise root_volume_iops in " + file + ": gp3 allows 1 MiB/s per 4 IOPS, and root_volume_iops is at most 6000 when absent."
 	var manyTags []string
 	for i := range 21 {
 		manyTags = append(manyTags, fmt.Sprintf(`"tag-%d": "x"`, i))
