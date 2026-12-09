@@ -215,7 +215,10 @@ JSON object:
   "subnet_id": "subnet-0123456789abcdef0",
   "security_group_id": "sg-0123456789abcdef0",
   "image_id": "ami-0123456789abcdef0",
-  "tags": {"qory:stack": "example-stack"}
+  "tags": {"qory:stack": "example-stack"},
+  "root_volume_initialization_rate": 300,
+  "root_volume_throughput": 500,
+  "root_volume_iops": 6000
 }
 ```
 
@@ -225,6 +228,14 @@ JSON object:
 - `tags`: at most 20 entries, each a tag key set to its value. Optional. Each machine
   and its volume get these tags after `qory:managed`, `qory:pool` and
   `qory:dispatch_id`. The dry run of `check` sends them too.
+- `root_volume_initialization_rate`: the rate in MiB/s at which EBS copies the image's
+  snapshot to each machine's root volume. Optional, default 300. 0 or 100 to 300. 0
+  turns it off: EBS then copies each block at its first read.
+- `root_volume_throughput`: the gp3 throughput of the root volume in MiB/s. Optional,
+  default 500. 125 to 2000, and at most `root_volume_iops` / 4.
+- `root_volume_iops`: the gp3 IOPS of the root volume. Optional, default 6000. 3000 to
+  80000, and at most 500 per GiB of the root volume. `check` tests it against the
+  image's root volume, and `make` against the volume of the machine.
 
 A tag key has 1 to 128 characters, and a tag value 0 to 256 characters, of letters,
 digits, spaces and `_ . : / = + - @`. A key may not start with `aws:`, and may not be
@@ -232,7 +243,8 @@ digits, spaces and `_ . : / = + - @`. A key may not start with `aws:`, and may n
 tags on a resource: the 20 entries and the adapter's 3 tags stay within that limit.
 When a member breaks a rule, `check` and `make` fail, and the error starts with the
 fix. A file with another member, such as `instance_types`, fails with the error
-"Remove every member other than subnet_id, security_group_id, image_id and tags from
+"Remove every member other than subnet_id, security_group_id, image_id, tags,
+root_volume_initialization_rate, root_volume_throughput and root_volume_iops from
 aws-ec2.json."
 
 ### Instance types

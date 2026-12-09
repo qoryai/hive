@@ -117,6 +117,40 @@ func TestCreateInput(t *testing.T) {
 	}
 }
 
+// TestCreateRootVolume pins that Create and CheckRights send the root volume's
+// initialization rate, throughput and IOPS of the spec, and leave out each that is 0.
+func TestCreateRootVolume(t *testing.T) {
+	f := &fakeAPI{run: func(in *ec2.RunInstancesInput) (*ec2.RunInstancesOutput, error) {
+		if aws.ToBool(in.DryRun) {
+			return nil, apiError("DryRunOperation")
+		}
+		return &ec2.RunInstancesOutput{Instances: []types.Instance{instance("i-0123456789abcdef0", StatePending, "x")}}, nil
+	}}
+	c := New(f)
+	spec := testSpec()
+	spec.RootInitRate, spec.RootThroughput, spec.RootIOPS = 100, 2000, 80000
+	if _, err := c.Create(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CheckRights(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	spec.RootInitRate = 0
+	if _, err := c.Create(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []struct{ rate, throughput, iops *int32 }{
+		{aws.Int32(100), aws.Int32(2000), aws.Int32(80000)},
+		{aws.Int32(100), aws.Int32(2000), aws.Int32(80000)},
+		{nil, aws.Int32(2000), aws.Int32(80000)},
+	} {
+		ebs := f.runs[i].BlockDeviceMappings[0].Ebs
+		if !reflect.DeepEqual(ebs.VolumeInitializationRate, want.rate) || !reflect.DeepEqual(ebs.Throughput, want.throughput) || !reflect.DeepEqual(ebs.Iops, want.iops) {
+			t.Errorf("call %d: rate %v, throughput %v, IOPS %v", i+1, ebs.VolumeInitializationRate, ebs.Throughput, ebs.Iops)
+		}
+	}
+}
+
 // TestCreateTags pins that the tags of the spec follow qory:managed, qory:pool and
 // qory:dispatch_id, sorted by key, on the instance and the volume, in Create's input
 // and in CheckRights' dry run.

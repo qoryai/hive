@@ -46,6 +46,10 @@ func TestMessagesFit(t *testing.T) {
 		withTags(`{"!": ""}`),
 		withTags(`{"aws:a": ""}`),
 		withTags(`{"qory:dispatch_id": ""}`),
+		withMembers(`"root_volume_initialization_rate": 1`),
+		withMembers(`"root_volume_throughput": 1`),
+		withMembers(`"root_volume_iops": 1`),
+		withMembers(`"root_volume_throughput": 2000`),
 	} {
 		_, err := ParseSettings([]byte(doc))
 		if err == nil {
@@ -109,6 +113,9 @@ func TestMessagesFit(t *testing.T) {
 		t.Fatalf("make with a spec that nothing fits: error %v", err)
 	}
 	wantFits(t, err.Error())
+
+	// The defect of IOPS above 500 per GiB, with the largest values that fail.
+	wantFits(t, checkIOPS(Settings{RootIOPS: 80000}, 159).Error())
 
 	// The defect of a disk above the largest gp3 volume, with the largest value.
 	spec.DiskGiB = 65536

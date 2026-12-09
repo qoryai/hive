@@ -288,7 +288,8 @@ func TestCheck(t *testing.T) {
 			t.Errorf("tags %+v", tags)
 		}
 		ebs := in.BlockDeviceMappings[0].Ebs
-		if aws.ToString(in.BlockDeviceMappings[0].DeviceName) != "/dev/xvda" || aws.ToInt32(ebs.VolumeSize) != 30 || in.UserData != nil {
+		if aws.ToString(in.BlockDeviceMappings[0].DeviceName) != "/dev/xvda" || aws.ToInt32(ebs.VolumeSize) != 30 || in.UserData != nil ||
+			aws.ToInt32(ebs.VolumeInitializationRate) != 300 || aws.ToInt32(ebs.Throughput) != 500 || aws.ToInt32(ebs.Iops) != 6000 {
 			t.Errorf("input %+v", in)
 		}
 		if nested := in.CpuOptions != nil; nested != (in.InstanceType == "m8i.large") {
@@ -536,7 +537,8 @@ func makes(f *fakeAPI) []*ec2.RunInstancesInput {
 // TestMake pins make: the smallest type that fits, the start data as base64 user
 // data, the client token of the dispatch id and the type, the dispatch id as the
 // qory:dispatch_id tag, the pool as the qory:pool tag, an encrypted gp3 root volume of
-// the image's 30 GiB for a smaller disk, no CpuOptions, a lookup of the dispatch id
+// the image's 30 GiB for a smaller disk, with the volume initialization rate, the
+// throughput and the IOPS of absent settings, no CpuOptions, a lookup of the dispatch id
 // before the launch, and the id and the type of the instance in the answer.
 func TestMake(t *testing.T) {
 	f := world("t3.medium", "m7i.large")
@@ -561,7 +563,10 @@ func TestMake(t *testing.T) {
 	}
 	wantRoot := []types.BlockDeviceMapping{{
 		DeviceName: aws.String("/dev/xvda"),
-		Ebs:        &types.EbsBlockDevice{Encrypted: aws.Bool(true), DeleteOnTermination: aws.Bool(true), VolumeSize: aws.Int32(30), VolumeType: types.VolumeTypeGp3},
+		Ebs: &types.EbsBlockDevice{
+			Encrypted: aws.Bool(true), DeleteOnTermination: aws.Bool(true), VolumeSize: aws.Int32(30), VolumeType: types.VolumeTypeGp3,
+			VolumeInitializationRate: aws.Int32(300), Throughput: aws.Int32(500), Iops: aws.Int32(6000),
+		},
 	}}
 	if !reflect.DeepEqual(in.BlockDeviceMappings, wantRoot) {
 		t.Errorf("block device mappings %+v, want %+v", in.BlockDeviceMappings, wantRoot)
@@ -724,6 +729,93 @@ func TestMakeRootVolume(t *testing.T) {
 		ebs := makes(f)[0].BlockDeviceMappings[0].Ebs
 		if aws.ToInt32(ebs.VolumeSize) != want || ebs.VolumeType != types.VolumeTypeGp3 || !aws.ToBool(ebs.Encrypted) || !aws.ToBool(ebs.DeleteOnTermination) {
 			t.Errorf("disk %d: root volume %+v, want %d GiB, gp3, encrypted, deleted on termination", disk, ebs, want)
+		}
+	}
+}
+
+// TestRootVolumeSettings pins that the root volume's settings reach the dry runs of
+// check and the launch of make, and that a volume initialization rate of 0 sends none.
+func TestRootVolumeSettings(t *testing.T) {
+	path := writeSettings(t, withMembers(`"root_volume_initialization_rate": 0, "root_volume_throughput": 250, "root_volume_iops": 4000`))
+	f := world()
+	h, _, _ := testHandler(f)
+	if status, out := serve(t, h, "check", path, `{"version": 1}`); status != adapterio.ExitOK {
+		t.Fatalf("check: exit status %d, output %q", status, out)
+	}
+	if status, out := serve(t, h, "make", path, smallRequest(testData)); status != adapterio.ExitOK {
+		t.Fatalf("make: exit status %d, output %q", status, out)
+	}
+	if len(f.runs) != 3 {
+		t.Fatalf("%d RunInstances calls, want 2 dry runs and 1 launch", len(f.runs))
+	}
+	for _, in := range f.runs {
+		ebs := in.BlockDeviceMappings[0].Ebs
+		if ebs.VolumeInitializationRate != nil || aws.ToInt32(ebs.Throughput) != 250 || aws.ToInt32(ebs.Iops) != 4000 {
+			t.Errorf("dry run %v: root volume %+v, want no initialization rate, 250 MiB/s and 4000 IOPS", aws.ToBool(in.DryRun), ebs)
+		}
+	}
+}
+
+// imageOf returns a DescribeImages of the image of validSettings with a root volume
+// of size GiB.
+func imageOf(size int32) func(*ec2.DescribeImagesInput) (*ec2.DescribeImagesOutput, error) {
+	return func(in *ec2.DescribeImagesInput) (*ec2.DescribeImagesOutput, error) {
+		out, err := image(in)
+		out.Images[0].BlockDeviceMappings[0].Ebs.VolumeSize = aws.Int32(size)
+		return out, err
+	}
+}
+
+// TestRootIOPSPerGiB pins the bound of 500 IOPS per GiB of the root volume, and 3000 at
+// any size: check tests the image's root volume, and make the volume it would start,
+// the larger of the spec's disk and the image's root volume. Above the bound, each
+// fails with the kind defect before any RunInstances.
+func TestRootIOPSPerGiB(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		imageGiB  int32
+		disk      int
+		iops      int
+		checkFail string
+		makeFail  string
+	}{
+		{name: "default IOPS on 12 GiB", imageGiB: 12, disk: 8, iops: 6000},
+		{name: "3000 IOPS on 1 GiB", imageGiB: 1, disk: 1, iops: 3000},
+		{name: "15000 IOPS on 30 GiB", imageGiB: 30, disk: 8, iops: 15000},
+		{
+			name: "default IOPS on 8 GiB", imageGiB: 8, disk: 8, iops: 6000,
+			checkFail: "Set root_volume_iops in aws-ec2.json to at most 4000: the root volume has 8 GiB, and gp3 allows 500 IOPS per GiB",
+			makeFail:  "Set root_volume_iops in aws-ec2.json to at most 4000: the root volume has 8 GiB, and gp3 allows 500 IOPS per GiB",
+		},
+		{
+			name: "a disk larger than the image", imageGiB: 8, disk: 12, iops: 6000,
+			checkFail: "Set root_volume_iops in aws-ec2.json to at most 4000: the root volume has 8 GiB, and gp3 allows 500 IOPS per GiB",
+		},
+		{
+			name: "15001 IOPS on 30 GiB", imageGiB: 30, disk: 8, iops: 15001,
+			checkFail: "Set root_volume_iops in aws-ec2.json to at most 15000: the root volume has 30 GiB, and gp3 allows 500 IOPS per GiB",
+			makeFail:  "Set root_volume_iops in aws-ec2.json to at most 15000: the root volume has 30 GiB, and gp3 allows 500 IOPS per GiB",
+		},
+	} {
+		path := writeSettings(t, withMembers(fmt.Sprintf(`"root_volume_throughput": 125, "root_volume_iops": %d`, tc.iops)))
+		for _, c := range []struct{ command, request, fail string }{
+			{"check", `{"version": 1}`, tc.checkFail},
+			{"make", makeRequest(1, 1024, tc.disk, false, testData), tc.makeFail},
+		} {
+			f := world()
+			f.image = imageOf(tc.imageGiB)
+			h, _, _ := testHandler(f)
+			status, out := serve(t, h, c.command, path, c.request)
+			if c.fail == "" {
+				if status != adapterio.ExitOK {
+					t.Errorf("%s: %s: exit status %d, output %q", tc.name, c.command, status, out)
+				}
+				continue
+			}
+			wantFailure(t, status, out, contracts.FailureDefect, c.fail)
+			if len(f.runs) != 0 {
+				t.Errorf("%s: %s: %d RunInstances calls, want none", tc.name, c.command, len(f.runs))
+			}
 		}
 	}
 }

@@ -20,6 +20,9 @@ const validSettings = `{
   "image_id": "ami-0123456789abcdef0"
 }`
 
+// unknownMember is the error of a member that the settings do not have.
+const unknownMember = "Remove every member other than subnet_id, security_group_id, image_id, tags, root_volume_initialization_rate, root_volume_throughput and root_volume_iops from aws-ec2.json."
+
 // writeSettings writes doc to a settings file in a temporary folder and returns its
 // path.
 func writeSettings(t *testing.T, doc string) string {
@@ -32,7 +35,8 @@ func writeSettings(t *testing.T, doc string) string {
 }
 
 // TestParseSettings pins the settings that ReadSettings returns for a valid document,
-// and the ids of 8 hexadecimal digits.
+// with the root volume's values for absent members, and the ids of 8 hexadecimal
+// digits.
 func TestParseSettings(t *testing.T) {
 	s, err := ReadSettings(writeSettings(t, validSettings))
 	if err != nil {
@@ -42,6 +46,9 @@ func TestParseSettings(t *testing.T) {
 		SubnetID:        "subnet-0123456789abcdef0",
 		SecurityGroupID: "sg-0123456789abcdef0",
 		ImageID:         "ami-0123456789abcdef0",
+		RootInitRate:    300,
+		RootThroughput:  500,
+		RootIOPS:        6000,
 	}
 	if !reflect.DeepEqual(s, want) {
 		t.Errorf("settings %+v, want %+v", s, want)
@@ -98,6 +105,35 @@ func TestParseSettingsTags(t *testing.T) {
 	}
 }
 
+// withMembers is validSettings with the members of the JSON text members added.
+func withMembers(members string) string {
+	return strings.TrimSuffix(validSettings, "\n}") + ",\n  " + members + "\n}"
+}
+
+// TestParseSettingsRootVolume pins the members of the root volume at their bounds: a
+// volume initialization rate of 0, 100 and 300, a throughput of 125 and 2000, IOPS of
+// 3000 and 80000, and a throughput of exactly the IOPS divided by 4.
+func TestParseSettingsRootVolume(t *testing.T) {
+	for _, tc := range []struct {
+		members                string
+		rate, throughput, iops int
+	}{
+		{`"root_volume_initialization_rate": 0`, 0, 500, 6000},
+		{`"root_volume_initialization_rate": 100`, 100, 500, 6000},
+		{`"root_volume_initialization_rate": 300`, 300, 500, 6000},
+		{`"root_volume_throughput": 125, "root_volume_iops": 3000`, 300, 125, 3000},
+		{`"root_volume_throughput": 750, "root_volume_iops": 3000`, 300, 750, 3000},
+		{`"root_volume_throughput": 1500`, 300, 1500, 6000},
+		{`"root_volume_throughput": 2000, "root_volume_iops": 80000`, 300, 2000, 80000},
+		{`"root_volume_initialization_rate": 200, "root_volume_throughput": 2000, "root_volume_iops": 8000`, 200, 2000, 8000},
+	} {
+		s, err := ParseSettings([]byte(withMembers(tc.members)))
+		if err != nil || s.RootInitRate != tc.rate || s.RootThroughput != tc.throughput || s.RootIOPS != tc.iops {
+			t.Errorf("%s: rate %d, throughput %d, IOPS %d, error %v; want %d, %d, %d", tc.members, s.RootInitRate, s.RootThroughput, s.RootIOPS, err, tc.rate, tc.throughput, tc.iops)
+		}
+	}
+}
+
 // TestParseSettingsRefusesRemoved pins that max_root_gib and instance_types, which
 // the settings no longer have, fail with the unknown-member error. The disk of each
 // machine comes only from the run's machine spec, and the instance type from the
@@ -106,7 +142,7 @@ func TestParseSettingsRefusesRemoved(t *testing.T) {
 	for _, member := range []string{`"max_root_gib": 500`, `"instance_types": ["t3.medium", "m7i.large"]`} {
 		doc := strings.TrimSuffix(validSettings, "\n}") + ",\n  " + member + "\n}"
 		_, err := ParseSettings([]byte(doc))
-		if err == nil || err.Error() != "Remove every member other than subnet_id, security_group_id, image_id and tags from aws-ec2.json." || kindOf(err) != contracts.FailureDefect {
+		if err == nil || err.Error() != unknownMember || kindOf(err) != contracts.FailureDefect {
 			t.Errorf("%s: error %v", member, err)
 		}
 	}
@@ -134,6 +170,10 @@ func TestParseSettingsErrors(t *testing.T) {
 	tagText := "Write the keys and values of tags in " + file + " with only letters, digits, spaces and _ . : / = + - @."
 	tagAWS := "Remove every key that starts with aws: from tags in " + file + ": AWS reserves that prefix."
 	tagAdapter := "Remove qory:managed, qory:pool and qory:dispatch_id, in any case, from tags in " + file + ": the adapter sets these tags on every machine."
+	rateRule := "Set root_volume_initialization_rate in " + file + " to 0, which turns it off, or an integer from 100 to 300, in MiB/s."
+	throughputRule := "Set root_volume_throughput in " + file + " to an integer from 125 to 2000, in MiB/s."
+	iopsRule := "Set root_volume_iops in " + file + " to an integer from 3000 to 80000."
+	ratio := "Lower root_volume_throughput or raise root_volume_iops in " + file + ": gp3 allows 1 MiB/s per 4 IOPS, and root_volume_iops is 6000 when absent."
 	var manyTags []string
 	for i := range 21 {
 		manyTags = append(manyTags, fmt.Sprintf(`"tag-%d": "x"`, i))
@@ -150,13 +190,13 @@ func TestParseSettingsErrors(t *testing.T) {
 		{`{"subnet_id": "` + marker + `",}`, "Fix the JSON in " + file + " at byte offset 31."},
 		{"{\"subnet_id\": \"" + marker + "\xff\"}", "Fix the JSON in " + file + " at byte offset 30."},
 		{`{"subnet_id": "subnet-01234567", "subnet_id": "` + marker + `"}`, "Write each member once in " + file + "."},
-		{`{"` + marker + `": 1}`, "Remove every member other than subnet_id, security_group_id, image_id and tags from " + file + "."},
-		{`{"run_subnet_id": "subnet-01234567"}`, "Remove every member other than subnet_id, security_group_id, image_id and tags from " + file + "."},
-		{`{"sizes": {"standard": "t3.medium"}}`, "Remove every member other than subnet_id, security_group_id, image_id and tags from " + file + "."},
+		{`{"` + marker + `": 1}`, unknownMember},
+		{`{"run_subnet_id": "subnet-01234567"}`, unknownMember},
+		{`{"sizes": {"standard": "t3.medium"}}`, unknownMember},
 		{`{"tags": {}}`, "Add the missing members to " + file + ": subnet_id, security_group_id, image_id."},
 		{`{}`, "Add the missing members to " + file + ": subnet_id, security_group_id, image_id."},
 		{`{"subnet_id": "subnet-01234567"}`, "Add the missing members to " + file + ": security_group_id, image_id."},
-		{`{"subnet_id": "subnet-01234567", "instance_types": []}`, "Remove every member other than subnet_id, security_group_id, image_id and tags from " + file + "."},
+		{`{"subnet_id": "subnet-01234567", "instance_types": []}`, unknownMember},
 		{member("subnet_id", `"`+marker+`"`), subnetRule},
 		{member("subnet_id", `"subnet-0123456"`), subnetRule},
 		{member("subnet_id", `"subnet-0123456789ABCDEF0"`), subnetRule},
@@ -189,6 +229,27 @@ func TestParseSettingsErrors(t *testing.T) {
 		// Of several faults, the error is the one of the first check, on every read.
 		{withTags(`{"aws:a": "x", "qory:dispatch_id": "y", "b": "z!"}`), tagText},
 		{withTags(`{"qory:dispatch_id": "y", "aws:a": "x"}`), tagAWS},
+		{withMembers(`"root_volume_initialization_rate": 99`), rateRule},
+		{withMembers(`"root_volume_initialization_rate": 301`), rateRule},
+		{withMembers(`"root_volume_initialization_rate": -1`), rateRule},
+		{withMembers(`"root_volume_initialization_rate": 150.5`), rateRule},
+		{withMembers(`"root_volume_initialization_rate": 300.0`), rateRule},
+		{withMembers(`"root_volume_initialization_rate": 1e2`), rateRule},
+		{withMembers(`"root_volume_initialization_rate": "300"`), rateRule},
+		{withMembers(`"root_volume_initialization_rate": null`), rateRule},
+		{withMembers(`"root_volume_initialization_rate": true`), rateRule},
+		{withMembers(`"root_volume_initialization_rate": 99999999999999999999`), rateRule},
+		{withMembers(`"root_volume_throughput": 0`), throughputRule},
+		{withMembers(`"root_volume_throughput": 124`), throughputRule},
+		{withMembers(`"root_volume_throughput": 2001, "root_volume_iops": 80000`), throughputRule},
+		{withMembers(`"root_volume_iops": 0`), iopsRule},
+		{withMembers(`"root_volume_iops": 2999`), iopsRule},
+		{withMembers(`"root_volume_iops": 80001`), iopsRule},
+		{withMembers(`"root_volume_throughput": 1501`), ratio},
+		{withMembers(`"root_volume_throughput": 751, "root_volume_iops": 3000`), ratio},
+		{withMembers(`"root_volume_throughput": 125, "root_volume_iops": 499`), iopsRule},
+		{withMembers(`"root_volume_iops": 1, "root_volume_initialization_rate": 1`), rateRule},
+		{withMembers(`"root_volume_iops": 1, "root_volume_throughput": 1`), throughputRule},
 	}
 	for _, tc := range cases {
 		_, err := ParseSettings([]byte(tc.doc))

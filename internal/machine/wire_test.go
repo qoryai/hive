@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -455,5 +456,31 @@ func TestWireNestedVirtualization(t *testing.T) {
 	want.Set("CpuOptions.NestedVirtualization", "enabled")
 	if !reflect.DeepEqual(s.forms[0], want) {
 		t.Errorf("request\n%v\nwant\n%v", s.forms[0], want)
+	}
+}
+
+// TestWireRootVolume pins the root volume's initialization rate, throughput and IOPS
+// on the wire, for a spec that sets them, and for a spec that sets IOPS only.
+func TestWireRootVolume(t *testing.T) {
+	spec := testSpec()
+	spec.RootInitRate, spec.RootThroughput, spec.RootIOPS = 300, 500, 6000
+	c, s := newWireClient(t, reply{200, runReply}, reply{200, runReply})
+	if _, err := c.Create(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	spec.RootInitRate, spec.RootThroughput = 0, 0
+	if _, err := c.Create(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	want := wantRunForm()
+	want.Set("ClientToken", "dp_0123456789abcdef.m7g.large")
+	want.Set("BlockDeviceMapping.1.Ebs.Iops", "6000")
+	only := maps.Clone(want)
+	want.Set("BlockDeviceMapping.1.Ebs.VolumeInitializationRate", "300")
+	want.Set("BlockDeviceMapping.1.Ebs.Throughput", "500")
+	for i, w := range []url.Values{want, only} {
+		if !reflect.DeepEqual(s.forms[i], w) {
+			t.Errorf("request %d\n%v\nwant\n%v", i+1, s.forms[i], w)
+		}
 	}
 }

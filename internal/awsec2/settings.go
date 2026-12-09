@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -35,13 +36,60 @@ type Settings struct {
 	// qory:pool and qory:dispatch_id. Tags is nil when the member tags is
 	// absent or an empty object.
 	Tags map[string]string
+	// RootInitRate is the volume initialization rate of each machine's root volume in
+	// MiB/s: 0, which sends none, or 100 to 300. It is 300 when the member is absent.
+	RootInitRate int
+	// RootThroughput is the gp3 throughput of each machine's root volume in MiB/s: 125
+	// to 2000, and at most RootIOPS / 4. It is 500 when the member is absent.
+	RootThroughput int
+	// RootIOPS is the gp3 IOPS of each machine's root volume: 3000 to 80000. It is 6000
+	// when the member is absent. [checkIOPS] checks it against the volume's size.
+	RootIOPS int
 }
 
 // members are the required members, in the order an error lists the missing ones.
 var members = []string{"subnet_id", "security_group_id", "image_id"}
 
-// tagsMember is the one optional member.
+// tagsMember is the optional member tags.
 const tagsMember = "tags"
+
+// The optional members of the root volume.
+const (
+	initRateMember   = "root_volume_initialization_rate"
+	throughputMember = "root_volume_throughput"
+	iopsMember       = "root_volume_iops"
+)
+
+// volumeMember is an optional member of the root volume: its bounds, its value when
+// absent, and its field of Settings. off is set when 0 is a value too.
+type volumeMember struct {
+	name      string
+	low, high int
+	absent    int
+	off       bool
+	field     func(*Settings) *int
+}
+
+// accepts reports whether v is a value of m.
+func (m volumeMember) accepts(v int) bool {
+	return v >= m.low && v <= m.high || m.off && v == 0
+}
+
+// volumeMembers are the optional members of the root volume, in the order the
+// settings check them. The bounds are those of EC2: a volume initialization rate of
+// 100 to 300 MiB/s, and for gp3 a throughput of 125 to 2000 MiB/s and 3000 to 80000
+// IOPS.
+var volumeMembers = []volumeMember{
+	{name: initRateMember, low: 100, high: 300, absent: 300, off: true, field: func(s *Settings) *int { return &s.RootInitRate }},
+	{name: throughputMember, low: 125, high: 2000, absent: 500, field: func(s *Settings) *int { return &s.RootThroughput }},
+	{name: iopsMember, low: minIOPS, high: 80000, absent: 6000, field: func(s *Settings) *int { return &s.RootIOPS }},
+}
+
+// minIOPS is the least IOPS of a gp3 volume, of any size.
+const minIOPS = 3000
+
+// iopsPerThroughput is the IOPS that gp3 requires for each MiB/s of throughput.
+const iopsPerThroughput = 4
 
 // maxFile is the most bytes a settings file may contain.
 const maxFile = 64 << 10
@@ -66,6 +114,9 @@ var rules = map[string]string{
 	"security_group_id": "sg- and 8 or 17 lower-case hexadecimal digits",
 	"image_id":          "ami- and 8 or 17 lower-case hexadecimal digits",
 	tagsMember:          "an object of at most 20 members, each a tag key of 1 to 128 characters set to a string of 0 to 256 characters",
+	initRateMember:      "0, which turns it off, or an integer from 100 to 300, in MiB/s",
+	throughputMember:    "an integer from 125 to 2000, in MiB/s",
+	iopsMember:          "an integer from 3000 to 80000",
 }
 
 // The errors of tags beyond its rule, in the order tags checks them, so a document
@@ -76,8 +127,11 @@ const (
 	msgTagAdapter = "Remove qory:managed, qory:pool and qory:dispatch_id, in any case, from tags in " + settingsFile + ": the adapter sets these tags on every machine."
 )
 
-// msgUnknownMember is the error of a member that is neither required nor tags.
-const msgUnknownMember = "Remove every member other than subnet_id, security_group_id, image_id and tags from " + settingsFile + "."
+// msgUnknownMember is the error of a member that is neither required nor optional.
+const msgUnknownMember = "Remove every member other than subnet_id, security_group_id, image_id, tags, " + initRateMember + ", " + throughputMember + " and " + iopsMember + " from " + settingsFile + "."
+
+// msgThroughput is the error of a throughput above the IOPS divided by 4.
+const msgThroughput = "Lower " + throughputMember + " or raise " + iopsMember + " in " + settingsFile + ": gp3 allows 1 MiB/s per 4 IOPS, and " + iopsMember + " is 6000 when absent."
 
 var (
 	subnetShape        = regexp.MustCompile(`^subnet-([0-9a-f]{8}|[0-9a-f]{17})$`)
@@ -85,6 +139,9 @@ var (
 	imageShape         = regexp.MustCompile(`^ami-([0-9a-f]{8}|[0-9a-f]{17})$`)
 	// tagText is the characters that EC2 accepts in a tag key and a tag value.
 	tagText = regexp.MustCompile(`^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$`)
+	// wholeNumber is a JSON number with no sign, fraction or exponent, of at most 9
+	// digits.
+	wholeNumber = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})$`)
 )
 
 // ReadSettings reads the settings file at path, as [ParseSettings] reads its bytes. A
@@ -147,7 +204,7 @@ func ParseSettings(b []byte) (Settings, error) {
 		return Settings{}, settingsError("Write " + settingsFile + " as one JSON object.")
 	}
 	for name := range doc {
-		if name != tagsMember && !slices.Contains(members, name) {
+		if name != tagsMember && !slices.Contains(members, name) && !slices.ContainsFunc(volumeMembers, func(m volumeMember) bool { return m.name == name }) {
 			return Settings{}, settingsError(msgUnknownMember)
 		}
 	}
@@ -182,7 +239,29 @@ func ParseSettings(b []byte) (Settings, error) {
 			return Settings{}, settingsError(msg)
 		}
 	}
+	for _, m := range volumeMembers {
+		v := m.absent
+		if raw, ok := doc[m.name]; ok {
+			var good bool
+			if v, good = whole(raw); !good || !m.accepts(v) {
+				return Settings{}, settingsError(ruleError(m.name))
+			}
+		}
+		*m.field(&s) = v
+	}
+	if s.RootThroughput*iopsPerThroughput > s.RootIOPS {
+		return Settings{}, settingsError(msgThroughput)
+	}
 	return s, nil
+}
+
+// whole is a JSON number with no sign, fraction or exponent, of at most 9 digits.
+func whole(raw jsontext.Value) (int, bool) {
+	if raw.Kind() != '0' || !wholeNumber.Match(raw) {
+		return 0, false
+	}
+	n, err := strconv.Atoi(string(raw))
+	return n, err == nil
 }
 
 // settingsError is a failure of the kind defect with message.

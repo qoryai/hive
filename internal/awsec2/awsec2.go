@@ -71,11 +71,12 @@ func loadClient(ctx context.Context) (*machine.Client, error) {
 // Check reads the settings, checks the credentials, and reads from EC2 the image and
 // the zone of the subnet. It then reads, through the cache of [Handler.catalog], the
 // instance types that the zone offers and their prices. It fails with the kind defect
-// when the zone offers no on-demand instance type that runs the image's architecture.
-// It sends at most 2 RunInstances dry runs, as [checkRights] lists them, and then one
-// DescribeInstances dry run, the call of list. It makes no machine. It checks no right
-// of TerminateInstances or GetConsoleOutput, because their calls need the id of an
-// instance that exists. The answer contains the offers of [offers].
+// when root_volume_iops is above what [checkIOPS] allows for the image's root volume,
+// and when the zone offers no on-demand instance type that runs the image's
+// architecture. It sends at most 2 RunInstances dry runs, as [checkRights] lists them,
+// and then one DescribeInstances dry run, the call of list. It makes no machine. It
+// checks no right of TerminateInstances or GetConsoleOutput, because their calls need
+// the id of an instance that exists. The answer contains the offers of [offers].
 func (h *Handler) Check(ctx context.Context, path string, _ contracts.MachinesCheck) (contracts.MachinesCheckAnswer, error) {
 	s, err := ReadSettings(path)
 	if err != nil {
@@ -88,6 +89,9 @@ func (h *Handler) Check(ctx context.Context, path string, _ contracts.MachinesCh
 	img, err := c.Image(ctx, s.ImageID)
 	if err != nil {
 		return contracts.MachinesCheckAnswer{}, failure(err)
+	}
+	if err := checkIOPS(s, img.RootSizeGiB); err != nil {
+		return contracts.MachinesCheckAnswer{}, err
 	}
 	zone, err := c.SubnetZone(ctx, s.SubnetID)
 	if err != nil {
@@ -266,9 +270,11 @@ const maxTries = 8
 // metal, it turns that on. When EC2 has no capacity for the type, make tries the next
 // type that fits, in the same order, at most [maxTries] types, and when each of them
 // fails for lack of capacity, it returns the last failure. When no type fits, make
-// fails with the kind defect. When the spec's disk is larger than the largest gp3
-// volume, [machine.MaxRootGiB], make fails with the kind defect before any EC2 call: an
-// offer of check has at most that disk, so such a spec is a defect of the provisioner.
+// fails with the kind defect. When root_volume_iops is above what [checkIOPS] allows
+// for the root volume, make fails with the kind defect before any RunInstances. When
+// the spec's disk is larger than the largest gp3 volume, [machine.MaxRootGiB], make
+// fails with the kind defect before any EC2 call: an offer of check has at most that
+// disk, so such a spec is a defect of the provisioner.
 //
 // Before the first try, make looks up a machine of the pool with the dispatch id in its
 // qory:dispatch_id tag. When there is one, in any state, make returns its id and makes
@@ -292,6 +298,10 @@ func (h *Handler) Make(ctx context.Context, path string, req contracts.MachinesM
 	img, err := c.Image(ctx, s.ImageID)
 	if err != nil {
 		return contracts.MachinesMakeAnswer{}, failure(err)
+	}
+	root := max(want.DiskGiB, img.RootSizeGiB)
+	if err := checkIOPS(s, root); err != nil {
+		return contracts.MachinesMakeAnswer{}, err
 	}
 	zone, err := c.SubnetZone(ctx, s.SubnetID)
 	if err != nil {
@@ -318,7 +328,6 @@ func (h *Handler) Make(ctx context.Context, path string, req contracts.MachinesM
 	if ok {
 		return answer(found, ""), nil
 	}
-	root := max(want.DiskGiB, img.RootSizeGiB)
 	var last error
 	for i, t := range fits {
 		sp := spec(s, t.Name, img, root, req.Pool, req.DispatchID, startData)
@@ -373,7 +382,22 @@ func spec(s Settings, instanceType string, img machine.Image, rootGiB int, pool,
 		SecurityGroupID: s.SecurityGroupID,
 		UserData:        userData,
 		Tags:            s.Tags,
+		RootInitRate:    s.RootInitRate,
+		RootThroughput:  s.RootThroughput,
+		RootIOPS:        s.RootIOPS,
 	}
+}
+
+// iopsPerGiB is the most IOPS of a gp3 volume per GiB of its size.
+const iopsPerGiB = 500
+
+// checkIOPS fails with the kind defect when root_volume_iops of s is more than a gp3
+// volume of sizeGiB allows: 500 IOPS per GiB, and at least 3000 at any size.
+func checkIOPS(s Settings, sizeGiB int) error {
+	if most := max(minIOPS, iopsPerGiB*sizeGiB); s.RootIOPS > most {
+		return defect(fmt.Sprintf("Set %s in %s to at most %d: the root volume has %d GiB, and gp3 allows 500 IOPS per GiB", iopsMember, settingsFile, most, sizeGiB))
+	}
+	return nil
 }
 
 // List lists the pool's instances that are not terminated, with the dispatch id from

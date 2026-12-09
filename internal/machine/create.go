@@ -40,6 +40,13 @@ type Spec struct {
 	RootDevice string
 	// RootSizeGiB is the size of the root volume in GiB, at least 1.
 	RootSizeGiB int
+	// RootInitRate is the volume initialization rate of the root volume in MiB/s, the
+	// rate at which EBS reads the image's snapshot into the volume. 0 sends none.
+	RootInitRate int
+	// RootThroughput is the gp3 throughput of the root volume in MiB/s. 0 sends none.
+	RootThroughput int
+	// RootIOPS is the gp3 IOPS of the root volume. 0 sends none.
+	RootIOPS int
 	// NestedVirtualization turns on nested virtualization with CpuOptions, for an
 	// instance type that has it.
 	NestedVirtualization bool
@@ -147,6 +154,10 @@ func runInput(spec Spec, withToken bool) (*ec2.RunInstancesInput, error) {
 				DeleteOnTermination: aws.Bool(true),
 				VolumeSize:          aws.Int32(int32(spec.RootSizeGiB)),
 				VolumeType:          types.VolumeTypeGp3,
+				// ParseSettings of package awsec2 checks the ranges of these values.
+				VolumeInitializationRate: optional(spec.RootInitRate),
+				Throughput:               optional(spec.RootThroughput),
+				Iops:                     optional(spec.RootIOPS),
 			},
 		}},
 		TagSpecifications: []types.TagSpecification{
@@ -165,6 +176,14 @@ func runInput(spec Spec, withToken bool) (*ec2.RunInstancesInput, error) {
 		in.UserData = aws.String(base64.StdEncoding.EncodeToString(spec.UserData))
 	}
 	return in, nil
+}
+
+// optional is n as an *int32, or nil when n is 0.
+func optional(n int) *int32 {
+	if n == 0 {
+		return nil
+	}
+	return aws.Int32(int32(n))
 }
 
 // validate checks spec before any call.
