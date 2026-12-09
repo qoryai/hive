@@ -953,8 +953,89 @@ func TestMakeCapacityAllFail(t *testing.T) {
 	h, _, _ = testHandler(f)
 	status, out = serve(t, h, "make", writeSettings(t, validSettings), smallRequest(testData))
 	wantFailure(t, status, out, contracts.FailureLimit, "Wait until machines end, or raise the account's EC2 instance or vCPU quota: RunInstances failed with VcpuLimitExceeded: api error VcpuLimitExceeded: test message for VcpuLimitExceeded")
-	if got := makes(f); len(got) != 2 {
-		t.Errorf("%d RunInstances calls, want 2: another failure than capacity stops the tries", len(got))
+	// The second try of m7i.large is the one without the volume initialization rate.
+	if got := makes(f); len(got) != 3 || got[2].InstanceType != "m7i.large" || got[2].BlockDeviceMappings[0].Ebs.VolumeInitializationRate != nil {
+		t.Errorf("%d RunInstances calls, want 3: another failure than capacity stops the tries after the try without the rate", len(got))
+	}
+}
+
+// TestMakeWithoutInitRate pins the second launch of a type without the volume
+// initialization rate: after an EC2 error response to the launch with the rate, make
+// sends it once more without the rate and with the client token of the dispatch id
+// and the type followed by .no-init-rate, and logs one line with the error code and no
+// id. A failure of the second launch is reported as without the retry. There is no
+// second launch after a timeout, after IdempotentParameterMismatch, after
+// InsufficientInstanceCapacity, nor when root_volume_initialization_rate is 0.
+func TestMakeWithoutInitRate(t *testing.T) {
+	const code = "InsufficientVolumeCapacity"
+	failWithRate := func(f *fakeAPI, withRate, withoutRate error) {
+		f.run = func(in *ec2.RunInstancesInput) (*ec2.RunInstancesOutput, error) {
+			if in.BlockDeviceMappings[0].Ebs.VolumeInitializationRate != nil {
+				return nil, withRate
+			}
+			if withoutRate != nil {
+				return nil, withoutRate
+			}
+			m := launched(testID, "pending", testDispatchID)
+			m.InstanceType = in.InstanceType
+			return &ec2.RunInstancesOutput{Instances: []types.Instance{m}}, nil
+		}
+	}
+
+	f := world("t3.medium")
+	failWithRate(f, apiError(code), nil)
+	h, log, _ := testHandler(f)
+	status, out := serve(t, h, "make", writeSettings(t, validSettings), smallRequest(testData))
+	if status != adapterio.ExitOK || out != `{"id":"`+testID+`","machine_type":"t3.medium"}`+"\n" {
+		t.Fatalf("exit status %d, output %q", status, out)
+	}
+	got := makes(f)
+	if len(got) != 2 {
+		t.Fatalf("%d RunInstances calls, want 2", len(got))
+	}
+	first, second := got[0], got[1]
+	if aws.ToInt32(first.BlockDeviceMappings[0].Ebs.VolumeInitializationRate) != 300 || aws.ToString(first.ClientToken) != testDispatchID+".t3.medium" {
+		t.Errorf("first launch: rate %v, token %q", first.BlockDeviceMappings[0].Ebs.VolumeInitializationRate, aws.ToString(first.ClientToken))
+	}
+	if second.BlockDeviceMappings[0].Ebs.VolumeInitializationRate != nil || aws.ToString(second.ClientToken) != testDispatchID+".t3.medium.no-init-rate" {
+		t.Errorf("second launch: rate %v, token %q", second.BlockDeviceMappings[0].Ebs.VolumeInitializationRate, aws.ToString(second.ClientToken))
+	}
+	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), "root_volume_initialization_rate") || !strings.Contains(log.String(), "code="+code) {
+		t.Errorf("log lines %q, want one with root_volume_initialization_rate and the code", log)
+	}
+	for _, id := range []string{testDispatchID, testPool, testID} {
+		if strings.Contains(log.String(), id) {
+			t.Errorf("the log line contains the id %s: %s", id, log)
+		}
+	}
+
+	f = world("t3.medium")
+	failWithRate(f, apiError(code), apiError("UnauthorizedOperation"))
+	h, _, _ = testHandler(f)
+	status, out = serve(t, h, "make", writeSettings(t, validSettings), smallRequest(testData))
+	wantFailure(t, status, out, contracts.FailureDefect, "Give the instance role the EC2 rights that the EC2 machine adapter needs: RunInstances failed with UnauthorizedOperation: api error UnauthorizedOperation: test message for UnauthorizedOperation")
+	if n := len(makes(f)); n != 2 {
+		t.Errorf("a second failure: %d RunInstances calls, want 2", n)
+	}
+
+	for _, tc := range []struct {
+		name, settings string
+		err            error
+	}{
+		{"a timeout", validSettings, fmt.Errorf("operation error EC2: RunInstances: %w", context.DeadlineExceeded)},
+		{"IdempotentParameterMismatch", validSettings, apiError("IdempotentParameterMismatch")},
+		{"InsufficientInstanceCapacity", validSettings, apiError("InsufficientInstanceCapacity")},
+		{"rate 0", withMembers(`"root_volume_initialization_rate": 0`), apiError(code)},
+	} {
+		f := world("t3.medium")
+		f.run = func(*ec2.RunInstancesInput) (*ec2.RunInstancesOutput, error) { return nil, tc.err }
+		h, log, _ := testHandler(f)
+		if status, _ := serve(t, h, "make", writeSettings(t, tc.settings), smallRequest(testData)); status != adapterio.ExitFailure {
+			t.Errorf("%s: exit status %d, want 1", tc.name, status)
+		}
+		if n := len(makes(f)); n != 1 || strings.Contains(log.String(), "root_volume_initialization_rate") {
+			t.Errorf("%s: %d RunInstances calls, log %q; want 1 call and no line about the rate", tc.name, n, log)
+		}
 	}
 }
 

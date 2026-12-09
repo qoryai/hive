@@ -276,6 +276,10 @@ const maxTries = 8
 // fails with the kind defect before any EC2 call: an offer of check has at most that
 // disk, so such a spec is a defect of the provisioner.
 //
+// When EC2 refuses a try with the volume initialization rate, as
+// [machine.RetryWithoutInitRate] allows, make sends that try once more without the rate
+// and logs one line with the error code. A type gets at most one such try.
+//
 // Before the first try, make looks up a machine of the pool with the dispatch id in its
 // qory:dispatch_id tag. When there is one, in any state, make returns its id and makes
 // no machine, so a second make with the same dispatch id returns the first machine also
@@ -333,8 +337,13 @@ func (h *Handler) Make(ctx context.Context, path string, req contracts.MachinesM
 		sp := spec(s, t.Name, img, root, req.Pool, req.DispatchID, startData)
 		sp.NestedVirtualization = want.Virtualization && t.NestedCPUOptions()
 		m, err := c.Create(ctx, sp)
+		if code, retry := machine.RetryWithoutInitRate(err); retry && sp.RootInitRate != 0 {
+			h.log.Warn("The launch with root_volume_initialization_rate failed, so make sends it once more without the rate", "code", code)
+			sp.RootInitRate, sp.WithoutInitRate = 0, true
+			m, err = c.Create(ctx, sp)
+		}
 		if machine.TokenTerminated(err) {
-			found, ok, findErr := c.FindByToken(ctx, machine.ClientToken(req.DispatchID, t.Name))
+			found, ok, findErr := c.FindByToken(ctx, sp.Token())
 			if findErr != nil {
 				return contracts.MachinesMakeAnswer{}, failure(findErr)
 			}

@@ -47,6 +47,10 @@ type Spec struct {
 	RootThroughput int
 	// RootIOPS is the gp3 IOPS of the root volume. 0 sends none.
 	RootIOPS int
+	// WithoutInitRate marks the request that make sends once more without the volume
+	// initialization rate, after the request with the rate failed. Create then sends
+	// [Spec.Token] with its suffix, so the two requests do not share a client token.
+	WithoutInitRate bool
 	// NestedVirtualization turns on nested virtualization with CpuOptions, for an
 	// instance type that has it.
 	NestedVirtualization bool
@@ -68,6 +72,19 @@ type Spec struct {
 // is a new request.
 func ClientToken(dispatchID, instanceType string) string {
 	return dispatchID + "." + instanceType
+}
+
+// withoutInitRateSuffix ends the client token of a request with WithoutInitRate set.
+const withoutInitRateSuffix = ".no-init-rate"
+
+// Token is the client token that Create sends for spec: [ClientToken] of the dispatch
+// id and the instance type, followed by ".no-init-rate" when WithoutInitRate is set.
+func (s Spec) Token() string {
+	token := ClientToken(s.DispatchID, s.InstanceType)
+	if s.WithoutInitRate {
+		token += withoutInitRateSuffix
+	}
+	return token
 }
 
 // Create makes one machine for spec and returns it as RunInstances returned it, usually
@@ -166,7 +183,7 @@ func runInput(spec Spec, withToken bool) (*ec2.RunInstancesInput, error) {
 		},
 	}
 	if withToken {
-		in.ClientToken = aws.String(ClientToken(spec.DispatchID, spec.InstanceType))
+		in.ClientToken = aws.String(spec.Token())
 	}
 	if spec.NestedVirtualization {
 		in.CpuOptions = &types.CpuOptionsRequest{NestedVirtualization: types.NestedVirtualizationSpecificationEnabled}
@@ -189,7 +206,7 @@ func optional(n int) *int32 {
 // validate checks spec before any call.
 func validate(spec Spec, withToken bool) error {
 	if withToken {
-		if err := validToken(ClientToken(spec.DispatchID, spec.InstanceType)); err != nil {
+		if err := validToken(spec.Token()); err != nil {
 			return err
 		}
 	}

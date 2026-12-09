@@ -769,3 +769,52 @@ func TestCreateErrorsHideUserData(t *testing.T) {
 	_, err = c.Create(context.Background(), spec)
 	check(err)
 }
+
+// TestRetryWithoutInitRate pins the errors after which make may send a launch once more
+// without the volume initialization rate: an EC2 error response that the SDK does not
+// retry, other than IdempotentParameterMismatch, IdempotentInstanceTerminated and
+// InsufficientInstanceCapacity.
+func TestRetryWithoutInitRate(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code string
+		ok   bool
+	}{
+		{wrap("RunInstances", apiError("InsufficientVolumeCapacity")), "InsufficientVolumeCapacity", true},
+		{wrap("RunInstances", apiError("VcpuLimitExceeded")), "VcpuLimitExceeded", true},
+		{wrap("RunInstances", apiError("IdempotentParameterMismatch")), "IdempotentParameterMismatch", false},
+		{wrap("RunInstances", apiError("IdempotentInstanceTerminated")), "IdempotentInstanceTerminated", false},
+		{wrap("RunInstances", apiError("InsufficientInstanceCapacity")), "InsufficientInstanceCapacity", false},
+		{wrap("RunInstances", apiError("RequestLimitExceeded")), "RequestLimitExceeded", false},
+		{wrap("RunInstances", &retry.MaxAttemptsError{Attempt: 3, Err: apiError("InternalError")}), "InternalError", false},
+		{wrap("RunInstances", fmt.Errorf("operation error EC2: %w", context.DeadlineExceeded)), "", false},
+		{wrap("RunInstances", errors.New("connection reset by peer")), "", false},
+		{nil, "", false},
+	} {
+		if code, ok := RetryWithoutInitRate(tc.err); code != tc.code || ok != tc.ok {
+			t.Errorf("%v: %q and %v, want %q and %v", tc.err, code, ok, tc.code, tc.ok)
+		}
+	}
+}
+
+// TestSpecToken pins the client token of a launch, and of a launch without the volume
+// initialization rate, which Create sends.
+func TestSpecToken(t *testing.T) {
+	spec := testSpec()
+	if got := spec.Token(); got != "dp_0123456789abcdef.m7g.large" {
+		t.Errorf("token %q", got)
+	}
+	spec.WithoutInitRate = true
+	if got := spec.Token(); got != "dp_0123456789abcdef.m7g.large.no-init-rate" {
+		t.Errorf("token without the rate %q", got)
+	}
+	f := &fakeAPI{run: func(*ec2.RunInstancesInput) (*ec2.RunInstancesOutput, error) {
+		return &ec2.RunInstancesOutput{Instances: []types.Instance{instance("i-0123456789abcdef0", StatePending, spec.DispatchID)}}, nil
+	}}
+	if _, err := New(f).Create(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if got := aws.ToString(f.runs[0].ClientToken); got != "dp_0123456789abcdef.m7g.large.no-init-rate" {
+		t.Errorf("Create sent the token %q", got)
+	}
+}

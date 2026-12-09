@@ -228,7 +228,8 @@ JSON object:
 - `root_volume_initialization_rate`: the rate in MiB/s at which EBS copies the image's
   snapshot to each machine's root volume. Optional, default 300. 0 or 100 to 300. 0
   turns it off. Set it to 0 when `subnet_id` is in a Local Zone, a Wavelength Zone or an
-  Outpost.
+  Outpost. When EC2 refuses a launch with the rate, `make` sends it once more without
+  the rate and logs one line.
 - `root_volume_throughput`: the gp3 throughput of the root volume in MiB/s. Optional,
   default 500. 125 to 2000, and at most the IOPS / 4.
 - `root_volume_iops`: the gp3 IOPS of the root volume. Optional, default 6000, or 500

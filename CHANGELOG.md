@@ -100,6 +100,8 @@ The changes to Hive that no release contains yet, in the shape of
   root volume smaller than 12 GiB, the default IOPS are 500 per GiB, at least 3000.
   `check` and `make` fail with the kind `defect` when a value set in `aws-ec2.json` is
   above what gp3 allows for the root volume: 500 IOPS per GiB, and 1 MiB/s per 4 IOPS.
+  When EC2 refuses a launch with the rate, `make` sends it once more without the rate,
+  with the client token followed by `.no-init-rate`, and logs one line.
 - After the steps file, the machine's start script starts a background job that waits
   up to 3 minutes for the boot to finish, then prints the output of
   `systemd-analyze critical-chain docker.service` to the console, with a time limit of
