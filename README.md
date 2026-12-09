@@ -229,7 +229,9 @@ JSON object:
   snapshot to each machine's root volume. Optional, default 300. 0 or 100 to 300. 0
   turns it off. Set it to 0 when `subnet_id` is in a Local Zone, a Wavelength Zone or an
   Outpost. When EC2 refuses a launch with the rate, `make` sends it once more without
-  the rate and logs one line.
+  the rate and logs one line. EC2 allows 5000 MiB/s of initialization at once in a
+  region, so at 300 about 16 machines can start together. If machines start and then
+  terminate when many start at once, lower the rate or set it to 0.
 - `root_volume_throughput`: the gp3 throughput of the root volume in MiB/s. Optional,
   default 500. 125 to 2000, and at most the IOPS / 4.
 - `root_volume_iops`: the gp3 IOPS of the root volume. Optional, default 6000, or 500
