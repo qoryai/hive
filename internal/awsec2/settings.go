@@ -41,7 +41,7 @@ type Settings struct {
 	RootInitRate int
 	// RootThroughput is the gp3 throughput of each machine's root volume in MiB/s: 125
 	// to 2000, and at most RootIOPS / 4. It is 0 when the member is absent, and
-	// [rootVolume] then sets it for the volume's size.
+	// [rootVolume] then sets it to 500.
 	RootThroughput int
 	// RootIOPS is the gp3 IOPS of each machine's root volume: 3000 to 80000. It is 0
 	// when the member is absent, and [rootVolume] then sets it for the volume's size.

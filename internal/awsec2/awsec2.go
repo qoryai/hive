@@ -371,6 +371,11 @@ func answer(m machine.Machine, instanceType string) contracts.MachinesMakeAnswer
 // the image's root device, the root volume size, the pool, the dispatch id and the user
 // data.
 func spec(s Settings, instanceType string, img machine.Image, rootGiB int, pool, dispatchID string, userData []byte) machine.Spec {
+	// A gp3 volume has 3000 IOPS without Iops, so 3000 sends none.
+	iops := s.RootIOPS
+	if iops == minIOPS {
+		iops = 0
+	}
 	return machine.Spec{
 		DispatchID:      dispatchID,
 		PoolID:          pool,
@@ -384,7 +389,7 @@ func spec(s Settings, instanceType string, img machine.Image, rootGiB int, pool,
 		Tags:            s.Tags,
 		RootInitRate:    s.RootInitRate,
 		RootThroughput:  s.RootThroughput,
-		RootIOPS:        s.RootIOPS,
+		RootIOPS:        iops,
 	}
 }
 
@@ -394,9 +399,9 @@ const iopsPerGiB = 500
 // rootVolume returns s with the gp3 IOPS and throughput of a root volume of sizeGiB.
 // gp3 allows 500 IOPS per GiB, 3000 at any size, and 1 MiB/s per 4 IOPS. Without
 // root_volume_iops, the IOPS are 6000, or the most that the volume allows when that is
-// less. Without root_volume_throughput, the throughput is 500 MiB/s, or the IOPS / 4
-// when that is less. So a value that the settings leave out never fails; a set value
-// above what the volume allows fails with the kind defect.
+// less. Without root_volume_throughput, the throughput is 500 MiB/s, which 3000 IOPS
+// allow. So a value that the settings leave out never fails; a set value above what
+// the volume allows fails with the kind defect.
 func rootVolume(s Settings, sizeGiB int) (Settings, error) {
 	most := max(minIOPS, iopsPerGiB*sizeGiB)
 	switch {
@@ -407,9 +412,9 @@ func rootVolume(s Settings, sizeGiB int) (Settings, error) {
 	}
 	switch {
 	case s.RootThroughput == 0:
-		s.RootThroughput = min(defaultThroughput, s.RootIOPS/iopsPerThroughput)
+		s.RootThroughput = defaultThroughput
 	case s.RootThroughput*iopsPerThroughput > s.RootIOPS:
-		return s, defect(fmt.Sprintf("Set %s in %s to at most %d, or set %s: the root volume has %d GiB, so it gets %d IOPS, and gp3 allows 1 MiB/s per 4 IOPS", throughputMember, settingsFile, s.RootIOPS/iopsPerThroughput, iopsMember, sizeGiB, s.RootIOPS))
+		return s, defect(fmt.Sprintf("Set %s in %s to at most %d: the root volume has %d GiB, and gp3 allows 500 IOPS per GiB and 1 MiB/s per 4 IOPS", throughputMember, settingsFile, s.RootIOPS/iopsPerThroughput, sizeGiB))
 	}
 	return s, nil
 }

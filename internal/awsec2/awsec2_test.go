@@ -771,8 +771,8 @@ func imageOf(size int32) func(*ec2.DescribeImagesInput) (*ec2.DescribeImagesOutp
 // check uses the image's root volume, and make the volume it starts, the larger of the
 // spec's disk and the image's root volume. Without settings, the IOPS are 6000, or 500
 // per GiB on a smaller volume and never below 3000, and the throughput 500 MiB/s, so
-// they never fail. A set value above what gp3 allows for the volume fails with the
-// kind defect before any RunInstances.
+// they never fail. 3000 IOPS send no Iops. A set value above what gp3 allows for the
+// volume fails with the kind defect before any RunInstances.
 func TestRootVolumeSize(t *testing.T) {
 	const iopsTo4000 = "Set root_volume_iops in aws-ec2.json to at most 4000: the root volume has 8 GiB, and gp3 allows 500 IOPS per GiB"
 	for _, tc := range []struct {
@@ -801,8 +801,8 @@ func TestRootVolumeSize(t *testing.T) {
 		},
 		{
 			name: "throughput set on 7 GiB", members: `"root_volume_throughput": 1000`, imageGiB: 7, disk: 7,
-			checkFail: "Set root_volume_throughput in aws-ec2.json to at most 875, or set root_volume_iops: the root volume has 7 GiB, so it gets 3500 IOPS, and gp3 allows 1 MiB/s per 4 IOPS",
-			makeFail:  "Set root_volume_throughput in aws-ec2.json to at most 875, or set root_volume_iops: the root volume has 7 GiB, so it gets 3500 IOPS, and gp3 allows 1 MiB/s per 4 IOPS",
+			checkFail: "Set root_volume_throughput in aws-ec2.json to at most 875: the root volume has 7 GiB, and gp3 allows 500 IOPS per GiB and 1 MiB/s per 4 IOPS",
+			makeFail:  "Set root_volume_throughput in aws-ec2.json to at most 875: the root volume has 7 GiB, and gp3 allows 500 IOPS per GiB and 1 MiB/s per 4 IOPS",
 		},
 	} {
 		doc := validSettings
@@ -835,7 +835,11 @@ func TestRootVolumeSize(t *testing.T) {
 			throughput := cmp.Or(tc.throughput, 500)
 			for _, in := range f.runs {
 				ebs := in.BlockDeviceMappings[0].Ebs
-				if aws.ToInt32(ebs.Iops) != c.iops || aws.ToInt32(ebs.Throughput) != throughput {
+				wantIOPS := aws.Int32(c.iops)
+				if c.iops == 3000 {
+					wantIOPS = nil
+				}
+				if !reflect.DeepEqual(ebs.Iops, wantIOPS) || aws.ToInt32(ebs.Throughput) != throughput {
 					t.Errorf("%s: %s: IOPS %d and throughput %d, want %d and %d", tc.name, c.command, aws.ToInt32(ebs.Iops), aws.ToInt32(ebs.Throughput), c.iops, throughput)
 				}
 			}

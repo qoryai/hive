@@ -215,10 +215,7 @@ JSON object:
   "subnet_id": "subnet-0123456789abcdef0",
   "security_group_id": "sg-0123456789abcdef0",
   "image_id": "ami-0123456789abcdef0",
-  "tags": {"qory:stack": "example-stack"},
-  "root_volume_initialization_rate": 300,
-  "root_volume_throughput": 500,
-  "root_volume_iops": 6000
+  "tags": {"qory:stack": "example-stack"}
 }
 ```
 
@@ -230,17 +227,18 @@ JSON object:
   `qory:dispatch_id`. The dry run of `check` sends them too.
 - `root_volume_initialization_rate`: the rate in MiB/s at which EBS copies the image's
   snapshot to each machine's root volume. Optional, default 300. 0 or 100 to 300. 0
-  turns it off: EBS then copies each block at its first read.
+  turns it off. Set it to 0 when `subnet_id` is in a Local Zone, a Wavelength Zone or an
+  Outpost.
 - `root_volume_throughput`: the gp3 throughput of the root volume in MiB/s. Optional,
-  default 500, or the IOPS / 4 when that is less. 125 to 2000, and at most the IOPS /
-  4.
+  default 500. 125 to 2000, and at most the IOPS / 4.
 - `root_volume_iops`: the gp3 IOPS of the root volume. Optional, default 6000, or 500
   per GiB of the root volume when that is less, and at least 3000. 3000 to 80000, and
   at most 500 per GiB of the root volume.
 
 `check` tests the root volume settings against the image's root volume, and `make`
-against the volume of the machine. A default never fails; a value you set that the
-volume does not allow fails with the kind `defect`.
+against the volume of the machine. The default throughput and IOPS never fail this
+check; a value you set that the volume does not allow fails with the kind `defect`.
+With 3000 IOPS, the adapter sends no IOPS, and the volume gets gp3's 3000.
 
 A tag key has 1 to 128 characters, and a tag value 0 to 256 characters, of letters,
 digits, spaces and `_ . : / = + - @`. A key may not start with `aws:`, and may not be
