@@ -43,12 +43,13 @@ const (
 )
 
 // dangerous are the commands that change the computer, start a service, or reach the
-// network. The stub folder has a stub for each, and the test stops before it runs the
-// script if any of them resolves outside the stub folder.
+// network, and systemd-analyze and timeout, whose results depend on the computer. The
+// stub folder has a stub for each, and the test stops before it runs the script if any
+// of them resolves outside the stub folder.
 var dangerous = []string{
 	"chgrp", "chown", "curl", "docker", "halt", "ip", "ip6tables", "iptables", "journalctl", "nft",
 	"poweroff", "qory", "reboot", "runuser", "shutdown", "su", "sudo", "systemctl",
-	"systemd-notify", "wget",
+	"systemd-analyze", "systemd-notify", "timeout", "wget",
 }
 
 // tools are the real commands that the script and the stubs run. The tools folder has a
@@ -65,7 +66,9 @@ var tools = []string{"base64", "chmod", "head", "jq", "ln", "ls", "mkdir", "mkte
 // $STUB_KEEP, so the test can read it after the script removes it. With
 // $STUB_QORY_OUTPUT set, it writes one line to the descriptor in QORY_STATUS_FD and one
 // line to stderr, as qory run does. With $STUB_TERM set, it sends SIGTERM to the
-// script. The journalctl stub prints $STUB_JOURNAL. A STUB_FAIL_ variable makes one
+// script. The journalctl stub prints $STUB_JOURNAL. The timeout stub runs its command
+// without a time limit. The systemd-analyze stub prints $STUB_CHAIN and exits with
+// $STUB_ANALYZE_EXIT, or 0. A STUB_FAIL_ variable makes one
 // stub exit with an error. With $STUB_UPTIME_MS set, every stub adds $STUB_UPTIME_TICK
 // milliseconds to the number in that file and writes the sum to /proc/uptime under the
 // root folder, so the uptime moves forward between the script's reads.
@@ -108,6 +111,14 @@ shutdown)
 journalctl)
 	[[ -z ${STUB_FAIL_JOURNALCTL:-} ]] || exit 1
 	printf '%s\n' "${STUB_JOURNAL:-}"
+	;;
+timeout)
+	shift
+	"$@"
+	;;
+systemd-analyze)
+	printf '%s' "${STUB_CHAIN:-}"
+	exit "${STUB_ANALYZE_EXIT:-0}"
 	;;
 systemd-notify | chown) ;;
 runuser)
@@ -484,6 +495,8 @@ func TestStartUnitRunsQory(t *testing.T) {
 				"systemctl start docker.service",
 				"chown qory " + e.root + "/run/qory-machine/run-code " + e.root + "/run/qory-machine",
 				"chown qory " + e.root + "/var/lib/qory-machine/work",
+				"timeout 5 systemd-analyze critical-chain --no-pager docker.service",
+				"systemd-analyze critical-chain --no-pager docker.service",
 				"runuser -u qory -- qory run --run-code-file " + e.root + "/run/qory-machine/run-code --machine-steps-file " + e.root + stepsFile + " --gateway " + c.url,
 				"runuser-home " + e.root + "/home/qory",
 				"runuser-notify-socket unset",
@@ -558,6 +571,59 @@ func TestStartUnitRunsQory(t *testing.T) {
 			}
 			if work == "/" || inside(e.root+"/home/qory", work) || inside(work, e.root+"/home/qory") {
 				t.Errorf("qory runs in %s, which is / or is inside or contains HOME %s", work, e.root+"/home/qory")
+			}
+		})
+	}
+}
+
+// TestStartUnitCriticalChain pins the output of systemd-analyze critical-chain on
+// stderr after Docker starts, with a time limit of 5 seconds. When the command fails,
+// when it is not found, when timeout is not on PATH, or when the output is empty, the
+// script prints nothing more and qory run still runs.
+func TestStartUnitCriticalChain(t *testing.T) {
+	sh := bash(t)
+	path := commands(t, sh)
+	stubs, toolDir, _ := strings.Cut(path, string(filepath.ListSeparator))
+	noTimeout := t.TempDir()
+	for _, name := range dangerous {
+		if name == "timeout" {
+			continue
+		}
+		if err := os.Symlink(filepath.Join(stubs, name), filepath.Join(noTimeout, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const chain = "docker.service +1.204s\n└─sysbox.service @3.120s +2.017s\n  └─basic.target @3.101s"
+	const call = "timeout 5 systemd-analyze critical-chain --no-pager docker.service"
+	cases := []struct {
+		name, path string
+		vars       []string
+		want       string
+		called     bool
+	}{
+		{name: "a chain", vars: []string{"STUB_CHAIN=" + chain}, want: chain + "\n", called: true},
+		{name: "a failure", vars: []string{"STUB_CHAIN=" + chain, "STUB_ANALYZE_EXIT=1"}, called: true},
+		{name: "systemd-analyze not found", vars: []string{"STUB_ANALYZE_EXIT=127"}, called: true},
+		{name: "empty output", called: true},
+		{name: "no timeout", path: noTimeout + string(filepath.ListSeparator) + toolDir, vars: []string{"STUB_CHAIN=" + chain}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, path)
+			if c.path != "" {
+				e.path = c.path
+			}
+			r := e.run(t, sh, c.vars...)
+			if r.status != 0 || r.stderr != c.want {
+				t.Errorf("status %d, stderr %q; want 0 and %q", r.status, r.stderr, c.want)
+			}
+			equalStages(t, r.stages, stages)
+			if got := slices.Contains(r.log, call); got != c.called {
+				t.Errorf("the commands contain %q: %v, want %v", call, got, c.called)
+			}
+			if !slices.ContainsFunc(r.log, func(l string) bool { return strings.HasPrefix(l, "runuser -u qory -- qory run ") }) {
+				t.Errorf("qory run did not run:\n%s", strings.Join(r.log, "\n"))
 			}
 		})
 	}

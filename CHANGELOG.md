@@ -99,6 +99,9 @@ The changes to Hive that no release contains yet, in the shape of
   and at most `root_volume_iops` / 4; and `root_volume_iops`, default 6000, 3000 to
   80000. `check` and `make` fail with the kind `defect` when `root_volume_iops` is above
   500 per GiB of the root volume.
+- After the steps file, the machine's start script prints the output of
+  `systemd-analyze critical-chain docker.service` to the console, with a time limit of
+  5 seconds. When the command is missing or fails, it prints nothing more and goes on.
 
 ### Changed
 

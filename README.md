@@ -611,6 +611,12 @@ no `steps.jsonl`, and runs `qory run` without `--machine-steps-file`. When
 `/var/lib/qory-machine` is a link, the start unit removes and writes no `steps.jsonl`
 in the folder that it links to.
 
+After the steps file, the start unit prints the output of
+`systemd-analyze critical-chain docker.service` to the console, with a time limit of 5
+seconds. When `systemd-analyze` or `timeout` is not on `PATH`, or the command fails,
+it prints nothing more and goes on. `systemd-analyze critical-chain` fails until the
+boot has finished.
+
 The machine image may contain the file `/etc/qory/run-code-lines`. It sets where
 the machine gets its images and the runtime from: the registry, reached through the
 gateway. After the run code, the start unit writes a newline and the file's content
