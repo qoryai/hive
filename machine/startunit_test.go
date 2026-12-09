@@ -54,27 +54,32 @@ var dangerous = []string{
 
 // tools are the real commands that the script and the stubs run. The tools folder has a
 // link to each.
-var tools = []string{"base64", "chmod", "head", "jq", "ln", "ls", "mkdir", "mktemp", "mv", "rm", "tr"}
+var tools = []string{"base64", "chmod", "head", "jq", "ln", "ls", "mkdir", "mktemp", "mv", "rm", "sleep", "tr"}
 
 // stub is the script behind every stub. It appends its name and arguments to
-// $STUB_LOG, one line per call. The curl stub returns $STUB_TOKEN for the token PUT and
-// the file $STUB_USERDATA for the user data, and logs the header line it reads on
-// stdin. With $STUB_TERM set, the curl stub of the user data sends SIGTERM to the
-// script. The runuser stub logs HOME, NOTIFY_SOCKET, QORY_STATUS_FD, the working
+// $STUB_LOG, one line per call, in one write. The curl stub returns $STUB_TOKEN for the
+// token PUT and the file $STUB_USERDATA for the user data, and logs the header line it
+// reads on stdin. With $STUB_TERM set, the curl stub of the user data sends SIGTERM to
+// the script. The runuser stub logs HOME, NOTIFY_SOCKET, QORY_STATUS_FD, the working
 // directory, whether the start data file exists and whether the steps file exists, and
-// links the run code file to
-// $STUB_KEEP, so the test can read it after the script removes it. With
-// $STUB_QORY_OUTPUT set, it writes one line to the descriptor in QORY_STATUS_FD and one
-// line to stderr, as qory run does. With $STUB_TERM set, it sends SIGTERM to the
-// script. The journalctl stub prints $STUB_JOURNAL. The timeout stub runs its command
-// without a time limit. The systemd-analyze stub prints $STUB_CHAIN and exits with
-// $STUB_ANALYZE_EXIT, or 0. A STUB_FAIL_ variable makes one
-// stub exit with an error. With $STUB_UPTIME_MS set, every stub adds $STUB_UPTIME_TICK
-// milliseconds to the number in that file and writes the sum to /proc/uptime under the
-// root folder, so the uptime moves forward between the script's reads.
+// links the run code file to $STUB_KEEP, so the test can read it after the script
+// removes it. With $STUB_QORY_OUTPUT set, it writes one line to the descriptor in
+// QORY_STATUS_FD and one line to stderr, as qory run does. With $STUB_TERM set, it
+// sends SIGTERM to the script. The journalctl stub prints $STUB_JOURNAL. The timeout
+// stub runs its command without a time limit. For the wait of systemctl
+// is-system-running, it exits with 124 when $STUB_WAIT_TIMEOUT is set, and sleeps
+// $STUB_WAIT_SLEEP seconds first when that is set. systemctl is-system-running prints
+// $STUB_STATE, or running, and exits with 0 only for running. The systemd-analyze stub
+// prints $STUB_CHAIN and exits with $STUB_ANALYZE_EXIT, or 0. A STUB_FAIL_ variable
+// makes one stub exit with an error. With $STUB_UPTIME_MS set, every stub adds
+// $STUB_UPTIME_TICK milliseconds to the number in that file and writes the sum to
+// /proc/uptime under the root folder, so the uptime moves forward between the
+// script's reads.
 const stub = `
 name=${0##*/}
-{ printf '%s' "$name"; printf ' %s' "$@"; printf '\n'; } >>"$STUB_LOG"
+# One write per line, so the lines of the script's background job do not interleave.
+printf -v args ' %s' "$@"
+printf '%s\n' "$name$args" >>"$STUB_LOG"
 if [[ -n ${STUB_UPTIME_MS:-} ]]; then
 	ms=$(($(<"$STUB_UPTIME_MS") + STUB_UPTIME_TICK))
 	printf '%s' "$ms" >"$STUB_UPTIME_MS"
@@ -103,6 +108,12 @@ ip6tables)
 	[[ -z ${STUB_FAIL_IP6TABLES:-} ]] || exit 4
 	;;
 systemctl)
+	if [[ $1 == is-system-running ]]; then
+		state=${STUB_STATE:-running}
+		printf '%s\n' "$state"
+		[[ $state == running ]] || exit 1
+		exit 0
+	fi
 	[[ $1 != start || -z ${STUB_FAIL_DOCKER:-} ]] || exit 1
 	;;
 shutdown)
@@ -113,6 +124,8 @@ journalctl)
 	printf '%s\n' "${STUB_JOURNAL:-}"
 	;;
 timeout)
+	[[ $2 != systemctl || -z ${STUB_WAIT_TIMEOUT:-} ]] || exit 124
+	[[ $2 != systemctl || -z ${STUB_WAIT_SLEEP:-} ]] || sleep "$STUB_WAIT_SLEEP"
 	shift
 	"$@"
 	;;
@@ -311,7 +324,30 @@ type result struct {
 	status         int
 	stdout, stderr string
 	stages         []string
-	log            []string
+	// log has the commands of the script, and chain those of its background job, which
+	// prints the critical chain, each in the order they ran.
+	log, chain []string
+}
+
+// chainCommands are the commands of the background job that prints the critical chain.
+var chainCommands = []string{
+	"timeout 180 systemctl is-system-running --wait",
+	"systemctl is-system-running --wait",
+	"timeout 5 systemd-analyze critical-chain --no-pager docker.service",
+	"systemd-analyze critical-chain --no-pager docker.service",
+}
+
+// splitLog returns the lines of the stub log b: those of the background job that
+// prints the critical chain, and the others.
+func splitLog(b string) (log, chain []string) {
+	for _, line := range strings.Split(strings.TrimSuffix(b, "\n"), "\n") {
+		if slices.Contains(chainCommands, line) {
+			chain = append(chain, line)
+		} else {
+			log = append(log, line)
+		}
+	}
+	return log, chain
 }
 
 // environ is the environment of a run of the script, with vars added.
@@ -386,7 +422,7 @@ func (e *env) runScript(t *testing.T, sh, script string, vars ...string) result 
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
 	}
-	r.log = strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	r.log, r.chain = splitLog(string(b))
 	for _, s := range []string{runCode, "MARKER00000000000000000000", "MARKERruncode", password, "MARKERpassword"} {
 		for name, out := range map[string]string{"stdout": r.stdout, "stderr": r.stderr, "the stubs' arguments": string(b)} {
 			if strings.Contains(out, s) {
@@ -495,8 +531,6 @@ func TestStartUnitRunsQory(t *testing.T) {
 				"systemctl start docker.service",
 				"chown qory " + e.root + "/run/qory-machine/run-code " + e.root + "/run/qory-machine",
 				"chown qory " + e.root + "/var/lib/qory-machine/work",
-				"timeout 5 systemd-analyze critical-chain --no-pager docker.service",
-				"systemd-analyze critical-chain --no-pager docker.service",
 				"runuser -u qory -- qory run --run-code-file " + e.root + "/run/qory-machine/run-code --machine-steps-file " + e.root + stepsFile + " --gateway " + c.url,
 				"runuser-home " + e.root + "/home/qory",
 				"runuser-notify-socket unset",
@@ -576,10 +610,12 @@ func TestStartUnitRunsQory(t *testing.T) {
 	}
 }
 
-// TestStartUnitCriticalChain pins the output of systemd-analyze critical-chain on
-// stderr after Docker starts, with a time limit of 5 seconds. When the command fails,
-// when it is not found, when timeout is not on PATH, or when the output is empty, the
-// script prints nothing more and qory run still runs.
+// TestStartUnitCriticalChain pins the background job that prints the output of
+// systemd-analyze critical-chain on stderr once the boot has finished: a wait of at
+// most 180 seconds, then the command with a time limit of 5 seconds. A running,
+// degraded or stopping system has finished its boot. When the wait times out, the
+// boot has not finished, the command fails or is not found, timeout is not on PATH, or
+// the output is empty, the job prints nothing. qory run does not wait for the job.
 func TestStartUnitCriticalChain(t *testing.T) {
 	sh := bash(t)
 	path := commands(t, sh)
@@ -594,17 +630,22 @@ func TestStartUnitCriticalChain(t *testing.T) {
 		}
 	}
 	const chain = "docker.service +1.204s\n└─containerd.service @3.120s +2.017s\n  └─basic.target @3.101s"
-	const call = "timeout 5 systemd-analyze critical-chain --no-pager docker.service"
 	cases := []struct {
 		name, path string
 		vars       []string
 		want       string
-		called     bool
+		// commands is how many of chainCommands the job ran, in their order.
+		commands int
 	}{
-		{name: "a chain", vars: []string{"STUB_CHAIN=" + chain}, want: chain + "\n", called: true},
-		{name: "a failure", vars: []string{"STUB_CHAIN=" + chain, "STUB_ANALYZE_EXIT=1"}, called: true},
-		{name: "systemd-analyze not found", vars: []string{"STUB_ANALYZE_EXIT=127"}, called: true},
-		{name: "empty output", called: true},
+		{name: "running", vars: []string{"STUB_CHAIN=" + chain}, want: chain + "\n", commands: 4},
+		{name: "degraded", vars: []string{"STUB_CHAIN=" + chain, "STUB_STATE=degraded"}, want: chain + "\n", commands: 4},
+		{name: "stopping", vars: []string{"STUB_CHAIN=" + chain, "STUB_STATE=stopping"}, want: chain + "\n", commands: 4},
+		{name: "a slow boot", vars: []string{"STUB_CHAIN=" + chain, "STUB_WAIT_SLEEP=1"}, want: chain + "\n", commands: 4},
+		{name: "the wait times out", vars: []string{"STUB_CHAIN=" + chain, "STUB_WAIT_TIMEOUT=1"}, commands: 1},
+		{name: "still starting", vars: []string{"STUB_CHAIN=" + chain, "STUB_STATE=starting"}, commands: 2},
+		{name: "a failure", vars: []string{"STUB_CHAIN=" + chain, "STUB_ANALYZE_EXIT=1"}, commands: 4},
+		{name: "systemd-analyze not found", vars: []string{"STUB_ANALYZE_EXIT=127"}, commands: 4},
+		{name: "empty output", commands: 4},
 		{name: "no timeout", path: noTimeout + string(filepath.ListSeparator) + toolDir, vars: []string{"STUB_CHAIN=" + chain}},
 	}
 	for _, c := range cases {
@@ -619,11 +660,17 @@ func TestStartUnitCriticalChain(t *testing.T) {
 				t.Errorf("status %d, stderr %q; want 0 and %q", r.status, r.stderr, c.want)
 			}
 			equalStages(t, r.stages, stages)
-			if got := slices.Contains(r.log, call); got != c.called {
-				t.Errorf("the commands contain %q: %v, want %v", call, got, c.called)
+			if want := chainCommands[:c.commands]; !slices.Equal(r.chain, want) {
+				t.Errorf("the job ran\n%s\nwant\n%s", strings.Join(r.chain, "\n"), strings.Join(want, "\n"))
 			}
-			if !slices.ContainsFunc(r.log, func(l string) bool { return strings.HasPrefix(l, "runuser -u qory -- qory run ") }) {
-				t.Errorf("qory run did not run:\n%s", strings.Join(r.log, "\n"))
+			// The job writes its commands after qory run starts when the wait is slow.
+			all := strings.Split(read(t, e.log), "\n")
+			run := slices.IndexFunc(all, func(l string) bool { return strings.HasPrefix(l, "runuser -u qory -- qory run ") })
+			if run < 0 {
+				t.Fatalf("qory run did not run:\n%s", strings.Join(all, "\n"))
+			}
+			if c.name == "a slow boot" && slices.Index(all, chainCommands[2]) < run {
+				t.Errorf("qory run started after the critical chain:\n%s", strings.Join(all, "\n"))
 			}
 		})
 	}
@@ -647,7 +694,7 @@ func TestStartUnitRunsWithStderrClosed(t *testing.T) {
 	if out, err := cmd.Output(); err != nil || len(out) != 0 {
 		t.Fatalf("the script returned %v with stdout %q; want no error and no output", err, out)
 	}
-	log := strings.Split(strings.TrimSuffix(read(t, e.log), "\n"), "\n")
+	log, _ := splitLog(read(t, e.log))
 	run := "runuser -u qory -- qory run --run-code-file " + e.root + "/run/qory-machine/run-code --machine-steps-file " + e.root + stepsFile + " --gateway " + gatewayURL
 	if !slices.Contains(log, run) || log[len(log)-1] != "systemctl poweroff" {
 		t.Errorf("the commands do not contain %q, or do not end with systemctl poweroff:\n%s", run, strings.Join(log, "\n"))
