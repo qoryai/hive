@@ -225,6 +225,23 @@ JSON object:
 - `tags`: at most 20 entries, each a tag key set to its value. Optional. Each machine
   and its volume get these tags after `qory:managed`, `qory:pool` and
   `qory:dispatch_id`. The dry run of `check` sends them too.
+- `root_volume_initialization_rate`: the rate in MiB/s at which EBS copies the image's
+  snapshot to each machine's root volume. Optional, default 300. 0 or 100 to 300. 0
+  turns it off. Set it to 0 when `subnet_id` is in a Local Zone, a Wavelength Zone or an
+  Outpost. When EC2 refuses a launch with the rate, `make` sends it once more without
+  the rate and logs one line. EC2 allows 5000 MiB/s of initialization at once in a
+  region, so at 300 about 16 machines can start together. If machines start and then
+  terminate when many start at once, lower the rate or set it to 0.
+- `root_volume_throughput`: the gp3 throughput of the root volume in MiB/s. Optional,
+  default 500. 125 to 2000, and at most the IOPS / 4.
+- `root_volume_iops`: the gp3 IOPS of the root volume. Optional, default 6000, or 500
+  per GiB of the root volume when that is less, and at least 3000. 3000 to 80000, and
+  at most 500 per GiB of the root volume.
+
+`check` tests the root volume settings against the image's root volume, and `make`
+against the volume of the machine. The default throughput and IOPS never fail this
+check; a value you set that the volume does not allow fails with the kind `defect`.
+With 3000 IOPS, the adapter sends no IOPS, and the volume gets gp3's 3000.
 
 A tag key has 1 to 128 characters, and a tag value 0 to 256 characters, of letters,
 digits, spaces and `_ . : / = + - @`. A key may not start with `aws:`, and may not be
@@ -232,7 +249,8 @@ digits, spaces and `_ . : / = + - @`. A key may not start with `aws:`, and may n
 tags on a resource: the 20 entries and the adapter's 3 tags stay within that limit.
 When a member breaks a rule, `check` and `make` fail, and the error starts with the
 fix. A file with another member, such as `instance_types`, fails with the error
-"Remove every member other than subnet_id, security_group_id, image_id and tags from
+"Remove every member other than subnet_id, security_group_id, image_id, tags,
+root_volume_initialization_rate, root_volume_throughput and root_volume_iops from
 aws-ec2.json."
 
 ### Instance types
@@ -598,6 +616,13 @@ skipped, the start unit prints one line to the console that starts with the fix,
 no `steps.jsonl`, and runs `qory run` without `--machine-steps-file`. When
 `/var/lib/qory-machine` is a link, the start unit removes and writes no `steps.jsonl`
 in the folder that it links to.
+
+After the steps file, the start unit starts a background job, and `qory run` does not
+wait for it. The job waits up to 3 minutes for the boot to finish, with
+`systemctl is-system-running --wait`, then prints the output of
+`systemd-analyze critical-chain docker.service` to the console, with a time limit of 5
+seconds. When `timeout` or `systemd-analyze` is not on `PATH`, the boot does not finish
+in time, or a command fails, the job prints nothing.
 
 The machine image may contain the file `/etc/qory/run-code-lines`. It sets where
 the machine gets its images and the runtime from: the registry, reached through the

@@ -93,6 +93,21 @@ The changes to Hive that no release contains yet, in the shape of
   machine's console text. A text that contains the run code, the start data, a run key
   or an access key secret is replaced by a fixed text. The release reason stays the
   fixed text for each kind of failure.
+- The AWS EC2 adapter sets the root volume's performance from three optional members
+  of `aws-ec2.json`: `root_volume_initialization_rate`, default 300 MiB/s, 0 or 100 to
+  300, where 0 turns it off; `root_volume_throughput`, default 500 MiB/s, 125 to 2000
+  and at most the IOPS / 4; and `root_volume_iops`, default 6000, 3000 to 80000. On a
+  root volume smaller than 12 GiB, the default IOPS are 500 per GiB, at least 3000.
+  `check` and `make` fail with the kind `defect` when a value set in `aws-ec2.json` is
+  above what gp3 allows for the root volume: 500 IOPS per GiB, and 1 MiB/s per 4 IOPS.
+  When EC2 refuses a launch with the rate, `make` sends it once more without the rate,
+  with the client token followed by `.no-init-rate`, and logs one line. If machines
+  start and then terminate when many start at once, lower the rate or set it to 0.
+- After the steps file, the machine's start script starts a background job that waits
+  up to 3 minutes for the boot to finish, then prints the output of
+  `systemd-analyze critical-chain docker.service` to the console, with a time limit of
+  5 seconds. `qory run` does not wait for the job. When a tool is missing, the boot does
+  not finish in time, or a command fails, the job prints nothing.
 
 ### Changed
 
@@ -118,7 +133,8 @@ The changes to Hive that no release contains yet, in the shape of
   each size name of a make request, such as `standard`, to an instance type, and the
   provisioner made the size `standard` for a claim with no machine type. A file with
   `sizes` or `instance_types` fails with the error `Remove every member other than
-  subnet_id, security_group_id, image_id and tags from aws-ec2.json.`
+  subnet_id, security_group_id, image_id, tags, root_volume_initialization_rate,
+  root_volume_throughput and root_volume_iops from aws-ec2.json.`
 - `check` of the AWS EC2 adapter fails with the kind `defect` when the subnet's zone
   offers no on-demand instance type for the image's architecture. It sends at most two
   `RunInstances` dry runs: one for the first type that `make` would start, and one
@@ -248,8 +264,9 @@ The changes to Hive that no release contains yet, in the shape of
 - `aws-ec2.json` has no `max_root_gib`. The disk of each machine comes only from the
   run's machine spec in Qory Apiary, and each offer of `check` has a disk of 16384
   GiB, the largest gp3 volume. A file that has `max_root_gib` fails with the error
-  `Remove every member other than subnet_id, security_group_id, image_id and tags
-  from aws-ec2.json.`
+  `Remove every member other than subnet_id, security_group_id, image_id, tags,
+  root_volume_initialization_rate, root_volume_throughput and root_volume_iops from
+  aws-ec2.json.`
 
 ### Fixed
 

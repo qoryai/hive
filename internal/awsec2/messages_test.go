@@ -46,6 +46,10 @@ func TestMessagesFit(t *testing.T) {
 		withTags(`{"!": ""}`),
 		withTags(`{"aws:a": ""}`),
 		withTags(`{"qory:dispatch_id": ""}`),
+		withMembers(`"root_volume_initialization_rate": 1`),
+		withMembers(`"root_volume_throughput": 1`),
+		withMembers(`"root_volume_iops": 1`),
+		withMembers(`"root_volume_throughput": 2000`),
 	} {
 		_, err := ParseSettings([]byte(doc))
 		if err == nil {
@@ -108,6 +112,13 @@ func TestMessagesFit(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "ap-southeast-4-wl1-mel-wlz-1") {
 		t.Fatalf("make with a spec that nothing fits: error %v", err)
 	}
+	wantFits(t, err.Error())
+
+	// The defects of a root volume setting above what the volume allows, with the
+	// largest values that fail.
+	_, err = rootVolume(Settings{RootIOPS: 80000}, 159)
+	wantFits(t, err.Error())
+	_, err = rootVolume(Settings{RootThroughput: 1500}, 11)
 	wantFits(t, err.Error())
 
 	// The defect of a disk above the largest gp3 volume, with the largest value.

@@ -58,6 +58,13 @@
 # stage line contains no value of the start data. A stage line that cannot be written
 # does not stop the script.
 #
+# After the steps file, the script starts a background job and goes on without waiting
+# for it. The job waits up to 3 minutes for the boot to finish (systemctl
+# is-system-running --wait), then prints the output of systemd-analyze critical-chain
+# docker.service to stderr, so the console shows which units Docker's start waited for.
+# That command has a time limit of 5 seconds. When timeout or systemd-analyze is not on
+# PATH, the boot does not finish in time, or a command fails, the job prints nothing.
+#
 # Just before qory run, the script writes the steps of the machine's start to
 # /var/lib/qory-machine/steps.jsonl, owner root, mode 0644, and passes the file to qory
 # run with --machine-steps-file.
@@ -689,6 +696,22 @@ else
 	esac
 	printf '%s\n' "$steps_problem" >&2 2>/dev/null || true
 fi
+
+# print_chain prints the units that Docker's start waited for, once the boot has
+# finished: systemd-analyze critical-chain fails until then. A running, degraded or
+# stopping system has finished its boot; is-system-running prints nothing when timeout
+# stops it.
+print_chain() {
+	local state chain
+	state=$(timeout 180 systemctl is-system-running --wait 2>/dev/null) || true
+	case $state in
+	'' | initializing | starting) return 0 ;;
+	esac
+	if chain=$(timeout 5 systemd-analyze critical-chain --no-pager docker.service 2>/dev/null) && [[ -n $chain ]]; then
+		printf '%s\n' "$chain" >&2 2>/dev/null || true
+	fi
+}
+print_chain </dev/null >/dev/null &
 
 # 8. The run. Its exit powers the machine off, through on_exit.
 status=0

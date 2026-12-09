@@ -117,6 +117,40 @@ func TestCreateInput(t *testing.T) {
 	}
 }
 
+// TestCreateRootVolume pins that Create and CheckRights send the root volume's
+// initialization rate, throughput and IOPS of the spec, and leave out each that is 0.
+func TestCreateRootVolume(t *testing.T) {
+	f := &fakeAPI{run: func(in *ec2.RunInstancesInput) (*ec2.RunInstancesOutput, error) {
+		if aws.ToBool(in.DryRun) {
+			return nil, apiError("DryRunOperation")
+		}
+		return &ec2.RunInstancesOutput{Instances: []types.Instance{instance("i-0123456789abcdef0", StatePending, "x")}}, nil
+	}}
+	c := New(f)
+	spec := testSpec()
+	spec.RootInitRate, spec.RootThroughput, spec.RootIOPS = 100, 2000, 80000
+	if _, err := c.Create(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CheckRights(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	spec.RootInitRate = 0
+	if _, err := c.Create(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []struct{ rate, throughput, iops *int32 }{
+		{aws.Int32(100), aws.Int32(2000), aws.Int32(80000)},
+		{aws.Int32(100), aws.Int32(2000), aws.Int32(80000)},
+		{nil, aws.Int32(2000), aws.Int32(80000)},
+	} {
+		ebs := f.runs[i].BlockDeviceMappings[0].Ebs
+		if !reflect.DeepEqual(ebs.VolumeInitializationRate, want.rate) || !reflect.DeepEqual(ebs.Throughput, want.throughput) || !reflect.DeepEqual(ebs.Iops, want.iops) {
+			t.Errorf("call %d: rate %v, throughput %v, IOPS %v", i+1, ebs.VolumeInitializationRate, ebs.Throughput, ebs.Iops)
+		}
+	}
+}
+
 // TestCreateTags pins that the tags of the spec follow qory:managed, qory:pool and
 // qory:dispatch_id, sorted by key, on the instance and the volume, in Create's input
 // and in CheckRights' dry run.
@@ -734,4 +768,62 @@ func TestCreateErrorsHideUserData(t *testing.T) {
 	spec.UserData = data
 	_, err = c.Create(context.Background(), spec)
 	check(err)
+}
+
+// TestRetryWithoutInitRate pins the errors after which make may send a launch once more
+// without the volume initialization rate: an EC2 error response that the SDK does not
+// retry, other than the errors that the rate cannot cause: IdempotentInstanceTerminated,
+// the instance, vCPU, capacity and address limits, and the defect codes.
+func TestRetryWithoutInitRate(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code string
+		ok   bool
+	}{
+		{wrap("RunInstances", apiError("InsufficientVolumeCapacity")), "InsufficientVolumeCapacity", true},
+		{wrap("RunInstances", apiError("VcpuLimitExceeded")), "VcpuLimitExceeded", false},
+		{wrap("RunInstances", apiError("InstanceLimitExceeded")), "InstanceLimitExceeded", false},
+		{wrap("RunInstances", apiError("InsufficientFreeAddressesInSubnet")), "InsufficientFreeAddressesInSubnet", false},
+		{wrap("RunInstances", apiError("UnauthorizedOperation")), "UnauthorizedOperation", false},
+		{wrap("RunInstances", apiError("InvalidParameterValue")), "InvalidParameterValue", false},
+		{wrap("RunInstances", apiError("InvalidParameterCombination")), "InvalidParameterCombination", false},
+		{wrap("RunInstances", apiError("UnsupportedOperation")), "UnsupportedOperation", false},
+		{wrap("RunInstances", apiError("MissingParameter")), "MissingParameter", false},
+		{wrap("RunInstances", apiError("UnknownParameter")), "UnknownParameter", false},
+		{wrap("RunInstances", apiError("VolumeLimitExceeded")), "VolumeLimitExceeded", true},
+		{wrap("RunInstances", apiError("IdempotentParameterMismatch")), "IdempotentParameterMismatch", false},
+		{wrap("RunInstances", apiError("IdempotentInstanceTerminated")), "IdempotentInstanceTerminated", false},
+		{wrap("RunInstances", apiError("InsufficientInstanceCapacity")), "InsufficientInstanceCapacity", false},
+		{wrap("RunInstances", apiError("RequestLimitExceeded")), "RequestLimitExceeded", false},
+		{wrap("RunInstances", &retry.MaxAttemptsError{Attempt: 3, Err: apiError("InternalError")}), "InternalError", false},
+		{wrap("RunInstances", fmt.Errorf("operation error EC2: %w", context.DeadlineExceeded)), "", false},
+		{wrap("RunInstances", errors.New("connection reset by peer")), "", false},
+		{nil, "", false},
+	} {
+		if code, ok := RetryWithoutInitRate(tc.err); code != tc.code || ok != tc.ok {
+			t.Errorf("%v: %q and %v, want %q and %v", tc.err, code, ok, tc.code, tc.ok)
+		}
+	}
+}
+
+// TestSpecToken pins the client token of a launch, and of a launch without the volume
+// initialization rate, which Create sends.
+func TestSpecToken(t *testing.T) {
+	spec := testSpec()
+	if got := spec.Token(); got != "dp_0123456789abcdef.m7g.large" {
+		t.Errorf("token %q", got)
+	}
+	spec.WithoutInitRate = true
+	if got := spec.Token(); got != "dp_0123456789abcdef.m7g.large.no-init-rate" {
+		t.Errorf("token without the rate %q", got)
+	}
+	f := &fakeAPI{run: func(*ec2.RunInstancesInput) (*ec2.RunInstancesOutput, error) {
+		return &ec2.RunInstancesOutput{Instances: []types.Instance{instance("i-0123456789abcdef0", StatePending, spec.DispatchID)}}, nil
+	}}
+	if _, err := New(f).Create(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if got := aws.ToString(f.runs[0].ClientToken); got != "dp_0123456789abcdef.m7g.large.no-init-rate" {
+		t.Errorf("Create sent the token %q", got)
+	}
 }
