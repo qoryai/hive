@@ -89,7 +89,8 @@ func (s Spec) Token() string {
 
 // Create makes one machine for spec and returns it as RunInstances returned it, usually
 // in state pending. A repeated Create with the same spec returns the same machine,
-// because the client token is [ClientToken] of the dispatch id and the instance type.
+// because the client token is [Spec.Token]: [ClientToken] of the dispatch id and the
+// instance type, with a suffix when WithoutInitRate is set.
 // Errors from the call are *Error.
 func (c *Client) Create(ctx context.Context, spec Spec) (Machine, error) {
 	in, err := runInput(spec, true)

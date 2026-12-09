@@ -772,8 +772,8 @@ func TestCreateErrorsHideUserData(t *testing.T) {
 
 // TestRetryWithoutInitRate pins the errors after which make may send a launch once more
 // without the volume initialization rate: an EC2 error response that the SDK does not
-// retry, other than IdempotentParameterMismatch, IdempotentInstanceTerminated and
-// InsufficientInstanceCapacity.
+// retry, other than the errors that the rate cannot cause: IdempotentInstanceTerminated,
+// the instance, vCPU, capacity and address limits, and the defect codes.
 func TestRetryWithoutInitRate(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
@@ -781,7 +781,16 @@ func TestRetryWithoutInitRate(t *testing.T) {
 		ok   bool
 	}{
 		{wrap("RunInstances", apiError("InsufficientVolumeCapacity")), "InsufficientVolumeCapacity", true},
-		{wrap("RunInstances", apiError("VcpuLimitExceeded")), "VcpuLimitExceeded", true},
+		{wrap("RunInstances", apiError("VcpuLimitExceeded")), "VcpuLimitExceeded", false},
+		{wrap("RunInstances", apiError("InstanceLimitExceeded")), "InstanceLimitExceeded", false},
+		{wrap("RunInstances", apiError("InsufficientFreeAddressesInSubnet")), "InsufficientFreeAddressesInSubnet", false},
+		{wrap("RunInstances", apiError("UnauthorizedOperation")), "UnauthorizedOperation", false},
+		{wrap("RunInstances", apiError("InvalidParameterValue")), "InvalidParameterValue", false},
+		{wrap("RunInstances", apiError("InvalidParameterCombination")), "InvalidParameterCombination", false},
+		{wrap("RunInstances", apiError("UnsupportedOperation")), "UnsupportedOperation", false},
+		{wrap("RunInstances", apiError("MissingParameter")), "MissingParameter", false},
+		{wrap("RunInstances", apiError("UnknownParameter")), "UnknownParameter", false},
+		{wrap("RunInstances", apiError("VolumeLimitExceeded")), "VolumeLimitExceeded", true},
 		{wrap("RunInstances", apiError("IdempotentParameterMismatch")), "IdempotentParameterMismatch", false},
 		{wrap("RunInstances", apiError("IdempotentInstanceTerminated")), "IdempotentInstanceTerminated", false},
 		{wrap("RunInstances", apiError("InsufficientInstanceCapacity")), "InsufficientInstanceCapacity", false},

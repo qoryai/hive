@@ -953,9 +953,8 @@ func TestMakeCapacityAllFail(t *testing.T) {
 	h, _, _ = testHandler(f)
 	status, out = serve(t, h, "make", writeSettings(t, validSettings), smallRequest(testData))
 	wantFailure(t, status, out, contracts.FailureLimit, "Wait until machines end, or raise the account's EC2 instance or vCPU quota: RunInstances failed with VcpuLimitExceeded: api error VcpuLimitExceeded: test message for VcpuLimitExceeded")
-	// The second try of m7i.large is the one without the volume initialization rate.
-	if got := makes(f); len(got) != 3 || got[2].InstanceType != "m7i.large" || got[2].BlockDeviceMappings[0].Ebs.VolumeInitializationRate != nil {
-		t.Errorf("%d RunInstances calls, want 3: another failure than capacity stops the tries after the try without the rate", len(got))
+	if got := makes(f); len(got) != 2 {
+		t.Errorf("%d RunInstances calls, want 2: another failure than capacity stops the tries", len(got))
 	}
 }
 
@@ -963,8 +962,10 @@ func TestMakeCapacityAllFail(t *testing.T) {
 // initialization rate: after an EC2 error response to the launch with the rate, make
 // sends it once more without the rate and with the client token of the dispatch id
 // and the type followed by .no-init-rate, and logs one line with the error code and no
-// id. A failure of the second launch is reported as without the retry. There is no
-// second launch after a timeout, after IdempotentParameterMismatch, after
+// id. A failure of the second launch is handled as without the retry: a terminated
+// token is looked up by the suffixed token, and InsufficientInstanceCapacity moves on
+// to the next type. There is no second launch after a timeout, a throttle
+// (RequestLimitExceeded), IdempotentParameterMismatch, IdempotentInstanceTerminated or
 // InsufficientInstanceCapacity, nor when root_volume_initialization_rate is 0.
 func TestMakeWithoutInitRate(t *testing.T) {
 	const code = "InsufficientVolumeCapacity"
@@ -1000,7 +1001,7 @@ func TestMakeWithoutInitRate(t *testing.T) {
 	if second.BlockDeviceMappings[0].Ebs.VolumeInitializationRate != nil || aws.ToString(second.ClientToken) != testDispatchID+".t3.medium.no-init-rate" {
 		t.Errorf("second launch: rate %v, token %q", second.BlockDeviceMappings[0].Ebs.VolumeInitializationRate, aws.ToString(second.ClientToken))
 	}
-	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), "root_volume_initialization_rate") || !strings.Contains(log.String(), "code="+code) {
+	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), "root_volume_initialization_rate") || !strings.Contains(log.String(), "code="+code) || !strings.Contains(log.String(), "instance_type=t3.medium") {
 		t.Errorf("log lines %q, want one with root_volume_initialization_rate and the code", log)
 	}
 	for _, id := range []string{testDispatchID, testPool, testID} {
@@ -1018,11 +1019,56 @@ func TestMakeWithoutInitRate(t *testing.T) {
 		t.Errorf("a second failure: %d RunInstances calls, want 2", n)
 	}
 
+	// A second launch whose token EC2 reports as terminated returns the machine of the
+	// suffixed token.
+	f = world("t3.medium")
+	failWithRate(f, apiError(code), apiError("IdempotentInstanceTerminated"))
+	describe := f.describe
+	f.describe = func(in *ec2.DescribeInstancesInput) (*ec2.DescribeInstancesOutput, error) {
+		if len(in.Filters) == 0 || aws.ToString(in.Filters[0].Name) != "client-token" {
+			return describe(in)
+		}
+		if !reflect.DeepEqual(in.Filters[0].Values, []string{testDispatchID + ".t3.medium.no-init-rate"}) {
+			return &ec2.DescribeInstancesOutput{}, nil
+		}
+		return &ec2.DescribeInstancesOutput{Reservations: []types.Reservation{{Instances: []types.Instance{launched(testID, "terminated", testDispatchID)}}}}, nil
+	}
+	h, _, _ = testHandler(f)
+	status, out = serve(t, h, "make", writeSettings(t, validSettings), smallRequest(testData))
+	if status != adapterio.ExitOK || out != `{"id":"`+testID+`","machine_type":"t3.medium"}`+"\n" {
+		t.Errorf("a terminated second launch: exit status %d, output %q", status, out)
+	}
+
+	// A second launch without capacity moves on to the next type, which gets its own
+	// launch with the rate.
+	f = world("t3.medium", "m7i.large")
+	f.run = func(in *ec2.RunInstancesInput) (*ec2.RunInstancesOutput, error) {
+		switch {
+		case in.BlockDeviceMappings[0].Ebs.VolumeInitializationRate != nil && in.InstanceType == "t3.medium":
+			return nil, apiError(code)
+		case in.InstanceType == "t3.medium":
+			return nil, apiError("InsufficientInstanceCapacity")
+		}
+		m := launched(testID, "pending", testDispatchID)
+		m.InstanceType = in.InstanceType
+		return &ec2.RunInstancesOutput{Instances: []types.Instance{m}}, nil
+	}
+	h, _, _ = testHandler(f)
+	status, out = serve(t, h, "make", writeSettings(t, validSettings), smallRequest(testData))
+	if status != adapterio.ExitOK || out != `{"id":"`+testID+`","machine_type":"m7i.large"}`+"\n" {
+		t.Errorf("a second launch without capacity: exit status %d, output %q", status, out)
+	}
+	if got := makes(f); len(got) != 3 || got[2].InstanceType != "m7i.large" || aws.ToInt32(got[2].BlockDeviceMappings[0].Ebs.VolumeInitializationRate) != 300 {
+		t.Errorf("a second launch without capacity: %d RunInstances calls, want t3.medium twice, then m7i.large with the rate", len(got))
+	}
+
 	for _, tc := range []struct {
 		name, settings string
 		err            error
 	}{
 		{"a timeout", validSettings, fmt.Errorf("operation error EC2: RunInstances: %w", context.DeadlineExceeded)},
+		{"a throttle", validSettings, apiError("RequestLimitExceeded")},
+		{"IdempotentInstanceTerminated", validSettings, apiError("IdempotentInstanceTerminated")},
 		{"IdempotentParameterMismatch", validSettings, apiError("IdempotentParameterMismatch")},
 		{"InsufficientInstanceCapacity", validSettings, apiError("InsufficientInstanceCapacity")},
 		{"rate 0", withMembers(`"root_volume_initialization_rate": 0`), apiError(code)},

@@ -137,14 +137,16 @@ func NoCapacity(err error) bool {
 // RetryWithoutInitRate returns the EC2 error code of err, and whether make may send
 // the request once more without the volume initialization rate. It may only after an
 // EC2 error response that the SDK does not retry: after a timeout, a transport error or
-// a retried error, the machine may exist. It may not after
-// IdempotentParameterMismatch, IdempotentInstanceTerminated or
-// InsufficientInstanceCapacity, which make handles as before.
+// a retried error, the machine may exist. It may not after an error that the rate
+// cannot cause: IdempotentInstanceTerminated, an instance, vCPU, capacity or address
+// limit, and every code of [defectCode], IdempotentParameterMismatch and
+// UnauthorizedOperation among them. make handles those as before.
 func RetryWithoutInitRate(err error) (string, bool) {
 	code := errorCode(err)
 	var maxAttempts *retry.MaxAttemptsError
 	switch {
-	case code == "", code == codeTokenMismatch, code == codeTokenTerminated, code == codeCapacity:
+	case code == "", code == codeTokenTerminated, defectCode(code),
+		code == codeCapacity, code == codeInstanceLimit, code == codeVcpuLimit, code == codeSubnetFull:
 		return code, false
 	case errors.As(err, &maxAttempts), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return code, false
