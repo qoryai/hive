@@ -593,7 +593,7 @@ func TestStartUnitCriticalChain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const chain = "docker.service +1.204s\n└─sysbox.service @3.120s +2.017s\n  └─basic.target @3.101s"
+	const chain = "docker.service +1.204s\n└─containerd.service @3.120s +2.017s\n  └─basic.target @3.101s"
 	const call = "timeout 5 systemd-analyze critical-chain --no-pager docker.service"
 	cases := []struct {
 		name, path string
