@@ -395,7 +395,7 @@ func TestOutputBound(t *testing.T) {
 
 	f = newFixture(t, config{Mode: "biglog"})
 	log, err := f.r.Log(context.Background(), "i-1")
-	if want := bigLog(); err != nil || !reflect.DeepEqual(log, want) || len(log.Log)*6 < contracts.MaxMachinesAnswer-20 {
+	if want := bigLog(); err != nil || !reflect.DeepEqual(log, want) || len(log.Log)*6 < contracts.MaxMachinesAnswer-40 {
 		t.Errorf("a log of %d bytes, escaped: %d bytes, %v", len(want.Log), len(log.Log), err)
 	}
 }

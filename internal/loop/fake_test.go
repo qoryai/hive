@@ -308,6 +308,8 @@ type fakeMachines struct {
 	logErr    error
 	deleteErr []error
 	logText   string
+	// logCut is the truncated of each log answer.
+	logCut bool
 	// logTexts, when set, are the answers of the next reads of the log, in order;
 	// after them, a read returns logText.
 	logTexts  []string
@@ -387,7 +389,7 @@ func (m *fakeMachines) Log(_ context.Context, id string) (contracts.MachinesLogA
 		m.logTexts = m.logTexts[1:]
 		return contracts.MachinesLogAnswer{Log: text}, nil
 	}
-	return contracts.MachinesLogAnswer{Log: m.logText}, nil
+	return contracts.MachinesLogAnswer{Log: m.logText, Truncated: m.logCut}, nil
 }
 
 func (m *fakeMachines) Delete(_ context.Context, id string) (contracts.MachinesDeleteAnswer, error) {

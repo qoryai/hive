@@ -335,7 +335,7 @@ func TestWireListAndConsole(t *testing.T) {
 	c, s = newWireClient(t, reply{200, `<GetConsoleOutputResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><requestId>req-1</requestId>
 <instanceId>i-0123456789abcdef0</instanceId><timestamp>2026-10-22T10:05:00.000Z</timestamp>
 <output>` + base64.StdEncoding.EncodeToString([]byte(text)) + `</output></GetConsoleOutputResponse>`})
-	got, err := c.Console(context.Background(), "i-0123456789abcdef0")
+	got, _, err := c.Console(context.Background(), "i-0123456789abcdef0")
 	if err != nil || got != text {
 		t.Errorf("text %q, error %v", got, err)
 	}

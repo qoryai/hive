@@ -129,7 +129,7 @@ func TestMessagesFit(t *testing.T) {
 	bad := &fakeAPI{console: func(*ec2.GetConsoleOutputInput) (*ec2.GetConsoleOutputOutput, error) {
 		return &ec2.GetConsoleOutputOutput{Output: aws.String("not base64")}, nil
 	}}
-	_, err = New(bad).Console(ctx, instanceID)
+	_, _, err = New(bad).Console(ctx, instanceID)
 	wantFits(t, err.Error(), b64.Error())
 
 	// Image.

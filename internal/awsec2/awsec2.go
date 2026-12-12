@@ -481,17 +481,18 @@ func listState(s string) (string, bool) {
 
 // Log reads the machine's latest console output and keeps the end that fits a log
 // answer, as adapterio.LogAnswer cuts it: valid UTF-8 with U+0000 replaced, at most
-// 768 KiB, and an answer of at most 1 MiB.
+// 768 KiB, and an answer of at most 1 MiB. The answer is truncated when EC2 or that
+// cut kept only the last part of the output.
 func (h *Handler) Log(ctx context.Context, _ string, req contracts.MachinesLog) (contracts.MachinesLogAnswer, error) {
 	c, err := h.client(ctx)
 	if err != nil {
 		return contracts.MachinesLogAnswer{}, failure(err)
 	}
-	text, err := c.Console(ctx, req.ID)
+	text, cut, err := c.Console(ctx, req.ID)
 	if err != nil {
 		return contracts.MachinesLogAnswer{}, failure(err)
 	}
-	return adapterio.LogAnswer(text), nil
+	return adapterio.LogAnswer(text, cut), nil
 }
 
 // Delete terminates the machine. An id that EC2 does not know, and a machine that is

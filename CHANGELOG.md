@@ -270,6 +270,7 @@ The changes to Hive that no release contains yet, in the shape of
 
 ### Fixed
 
+- A machine log that EC2 or the adapter cut is uploaded as truncated.
 - An empty machine log is read again at each next watch, at most 3 reads in all, each
   with and then without `Latest`, before the machine is deleted.
 - Build with Go 1.27.4, which fixes GO-2026-6859 in the standard library: an HTTP/1

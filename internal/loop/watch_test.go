@@ -421,18 +421,21 @@ func TestAStrayWithAnEmptyLogIsReadAgain(t *testing.T) {
 }
 
 // TestALogAtTheBoundIsTruncated uploads a log of the adapter's 768 KiB bound as
-// truncated, and a shorter one as whole.
+// truncated, a shorter one as whole, and a short one that the answer marks truncated
+// as truncated.
 func TestALogAtTheBoundIsTruncated(t *testing.T) {
 	for _, c := range []struct {
-		size      int
-		truncated bool
+		size           int
+		cut, truncated bool
 	}{
-		{adapterio.MaxLog, true},
-		{adapterio.MaxLog - 1, false},
+		{adapterio.MaxLog, false, true},
+		{adapterio.MaxLog - 1, false, false},
+		{70 << 10, true, true},
 	} {
 		t.Run(fmt.Sprint(c.size), func(t *testing.T) {
 			h := newHarness(t)
 			h.machines.logText = strings.Repeat("a", c.size)
+			h.machines.logCut = c.cut
 			h.apiary.setDispatched(dispatchA, loop.ErrGone)
 			h.start()
 			h.claim(newClaim(dispatchA))

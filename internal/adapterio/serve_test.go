@@ -240,7 +240,8 @@ func TestServeFailures(t *testing.T) {
 }
 
 // TestLogAnswer checks that LogAnswer keeps the end of the text within MaxLog bytes
-// and an answer of at most 1 MiB, with U+0000 and invalid UTF-8 replaced.
+// and an answer of at most 1 MiB, with U+0000 and invalid UTF-8 replaced, and marks
+// the answer truncated when the caller or one of the bounds cut the text.
 func TestLogAnswer(t *testing.T) {
 	head := strings.Repeat("h", 1000)
 	tail := "é" + strings.Repeat("t", adapterio.MaxLog-2)
@@ -250,10 +251,16 @@ func TestLogAnswer(t *testing.T) {
 		{head + "x" + tail, "é" + strings.Repeat("t", adapterio.MaxLog-2)},
 		{head + strings.Repeat("t", adapterio.MaxLog-1) + "é", strings.Repeat("t", adapterio.MaxLog-2) + "é"},
 	} {
-		got := adapterio.LogAnswer(c.in).Log
-		if got != c.want {
-			t.Errorf("%d bytes became %d bytes, want %d", len(c.in), len(got), len(c.want))
+		a := adapterio.LogAnswer(c.in, false)
+		if a.Log != c.want || a.Truncated != (len(c.in) > adapterio.MaxLog) {
+			t.Errorf("%d bytes became %d bytes, truncated %t, want %d", len(c.in), len(a.Log), a.Truncated, len(c.want))
 		}
+	}
+	if a := adapterio.LogAnswer("boot\n", true); a.Log != "boot\n" || !a.Truncated {
+		t.Errorf("a cut text: %+v, want it truncated", a)
+	}
+	if a := adapterio.LogAnswer(strings.Repeat("t", adapterio.MaxLog), false); len(a.Log) != adapterio.MaxLog || a.Truncated {
+		t.Errorf("a text of MaxLog bytes: %d bytes, truncated %t, want it whole", len(a.Log), a.Truncated)
 	}
 	for _, text := range []string{
 		strings.Repeat("\x00", adapterio.MaxLog),
@@ -261,9 +268,12 @@ func TestLogAnswer(t *testing.T) {
 		strings.Repeat("ab\x02", adapterio.MaxLog/3) + "end",
 		strings.Repeat("é\"", adapterio.MaxLog),
 	} {
-		a := adapterio.LogAnswer(text)
+		a := adapterio.LogAnswer(text, false)
 		b, err := adapterio.Encode(a)
 		whole := len(a.Log) > adapterio.MaxLog-utf8.UTFMax
+		if !a.Truncated {
+			t.Errorf("a text of %d bytes: not truncated", len(text))
+		}
 		if err != nil || len(b)+1 > contracts.MaxMachinesAnswer || (!whole && len(b)+1 < contracts.MaxMachinesAnswer-6) || len(a.Log) > adapterio.MaxLog {
 			t.Errorf("a text of %d bytes: an answer of %d bytes, a log of %d bytes, %v", len(text), len(b), len(a.Log), err)
 		}

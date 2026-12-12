@@ -697,8 +697,9 @@ func (l *loop) lastMachineEnd(dispatchID string) string {
 	return l.sentEnd[dispatchID]
 }
 
-// uploadLog reads the log of the machine and uploads it for the dispatch. A log at the
-// adapter's bound of [adapterio.MaxLog] bytes is uploaded as truncated. Once a read
+// uploadLog reads the log of the machine and uploads it for the dispatch. A log that the
+// answer marks truncated, or that is at the adapter's bound of [adapterio.MaxLog]
+// bytes, is uploaded as truncated. Once a read
 // succeeds, the machine counts as logged, also when the upload fails. An empty log
 // uploads nothing and returns later, so the next watch reads it again, until the
 // read of [EmptyLogReads] uploads it.
@@ -713,7 +714,7 @@ func (l *loop) uploadLog(ctx context.Context, dispatchID, machineID string, attr
 		return true
 	}
 	l.setLogged(machineID, true)
-	err = l.Apiary.MachineLog(ctx, dispatchID, got.Log, len(got.Log) >= adapterio.MaxLog)
+	err = l.Apiary.MachineLog(ctx, dispatchID, got.Log, got.Truncated || len(got.Log) >= adapterio.MaxLog)
 	if err != nil {
 		l.Log.Warn("uploading a machine's log failed", append(attrs, errorAttr(err, nil))...)
 		return false
