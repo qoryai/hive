@@ -270,9 +270,8 @@ The changes to Hive that no release contains yet, in the shape of
 
 ### Fixed
 
-- An empty machine log is read up to 3 times in 20 seconds before the delete, each time
-  with and then without `Latest`, and uploaded as `[empty: the machine's console had no
-  output at 3 reads in 20 seconds]` when it stays empty.
+- An empty machine log is read again at each next watch, at most 3 reads in all, each
+  with and then without `Latest`, before the machine is deleted.
 - Build with Go 1.27.4, which fixes GO-2026-6859 in the standard library: an HTTP/1
   server crash in `net/http`, from a race on `MaxBytesReader` headers.
 - `qory-machine.service` sets `SuccessAction=poweroff` and `FailureAction=poweroff` in

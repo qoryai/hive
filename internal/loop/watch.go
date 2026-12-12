@@ -248,7 +248,10 @@ func machinesByDispatchID(list []contracts.Machine) map[string]contracts.Machine
 // the entry stays as it is and the next watch acts on it again.
 func (l *loop) cleanUp(ctx context.Context, e journal.Entry) {
 	attrs := []any{slog.String("dispatch_id", e.DispatchID), slog.String("machine_id", e.MachineID)}
-	state, err := l.deleteMachine(ctx, e.DispatchID, e.MachineID, attrs)
+	state, later, err := l.deleteMachine(ctx, e.DispatchID, e.MachineID, attrs)
+	if later {
+		return
+	}
 	end := contracts.MachineEndDeleting
 	switch {
 	case err != nil:
@@ -415,7 +418,10 @@ func (l *loop) cleanUpStray(ctx context.Context, m contracts.Machine) bool {
 		}
 		l.Log.Error("writing the journal failed", append(attrs, errorAttr(err, nil))...)
 	}
-	state, err := l.deleteMachine(ctx, m.DispatchID, m.ID, attrs)
+	state, later, err := l.deleteMachine(ctx, m.DispatchID, m.ID, attrs)
+	if later {
+		return false
+	}
 	if err == nil {
 		// The machine has no entry that would end its record. While its delete
 		// fails, the record stays, so a later watch reads its log no more.
@@ -473,7 +479,7 @@ func (l *loop) watchPending(ctx context.Context, known map[string]bool) {
 		if machineID := l.pendingMachine(id); machineID != "" {
 			attrs := []any{slog.String("dispatch_id", id), slog.String("machine_id", machineID)}
 			l.setLogged(machineID, true)
-			state, err := l.deleteMachine(ctx, id, machineID, attrs)
+			state, _, err := l.deleteMachine(ctx, id, machineID, attrs)
 			l.setLogged(machineID, false)
 			if err != nil || state != contracts.MachineGone {
 				continue
@@ -553,19 +559,20 @@ func (l *loop) pruneGoneDone() {
 
 // deleteMachine reads and uploads the log of the machine, unless it counts as logged,
 // and deletes the machine. It returns the state of the delete's answer. After an
-// accepted delete, the machine counts as logged.
-func (l *loop) deleteMachine(ctx context.Context, dispatchID, machineID string, attrs []any) (string, error) {
-	if !l.wasLogged(machineID) {
-		l.uploadLog(ctx, dispatchID, machineID, attrs)
+// accepted delete, the machine counts as logged. When [loop.uploadLog] reads the log
+// again at the next watch, deleteMachine returns later and deletes nothing.
+func (l *loop) deleteMachine(ctx context.Context, dispatchID, machineID string, attrs []any) (state string, later bool, err error) {
+	if !l.wasLogged(machineID) && l.uploadLog(ctx, dispatchID, machineID, attrs) {
+		return "", true, nil
 	}
 	deleted, err := l.Machines.Delete(ctx, machineID)
 	if err != nil {
 		l.Log.Warn("deleting a machine failed", append(attrs, errorAttr(err, nil))...)
-		return "", err
+		return "", false, err
 	}
 	l.Log.Info("deleted a machine", append(attrs, slog.String("state", string(deleted.State)))...)
 	l.setLogged(machineID, true)
-	return deleted.State, nil
+	return deleted.State, false, nil
 }
 
 // setDeleting writes the entry e in the phase deleting, and returns false when the
@@ -690,43 +697,45 @@ func (l *loop) lastMachineEnd(dispatchID string) string {
 	return l.sentEnd[dispatchID]
 }
 
-// NoConsoleOutput is the machine log that the loop uploads when each of the
-// [EmptyLogReads] reads returns an empty log.
-const NoConsoleOutput = "[empty: the machine's console had no output at 3 reads in 20 seconds]\n"
-
 // uploadLog reads the log of the machine and uploads it for the dispatch. A log at the
-// adapter's bound of [adapterio.MaxLog] bytes is uploaded as truncated. An empty log
-// is read again, as [EmptyLogReads] sets, and uploaded as [NoConsoleOutput]. Once a
-// read succeeds, the machine counts as logged, also when the upload fails.
-func (l *loop) uploadLog(ctx context.Context, dispatchID, machineID string, attrs []any) {
+// adapter's bound of [adapterio.MaxLog] bytes is uploaded as truncated. Once a read
+// succeeds, the machine counts as logged, also when the upload fails. An empty log
+// uploads nothing and returns later, so the next watch reads it again, until the
+// read of [EmptyLogReads] uploads it.
+func (l *loop) uploadLog(ctx context.Context, dispatchID, machineID string, attrs []any) (later bool) {
 	got, err := l.Machines.Log(ctx, machineID)
-	for i := 1; err == nil && got.Log == "" && i < EmptyLogReads; i++ {
-		l.wait(ctx, EmptyLogWait)
-		if ctx.Err() != nil {
-			return
-		}
-		got, err = l.Machines.Log(ctx, machineID)
-	}
 	if err != nil {
 		l.Log.Warn("reading a machine's log failed", append(attrs, errorAttr(err, nil))...)
-		return
+		return false
+	}
+	if got.Log == "" && l.countEmptyLog(machineID) < EmptyLogReads {
+		l.Log.Info("the machine's log is empty, and the next watch reads it again", attrs...)
+		return true
 	}
 	l.setLogged(machineID, true)
-	if got.Log == "" {
-		got.Log = NoConsoleOutput
-	}
 	err = l.Apiary.MachineLog(ctx, dispatchID, got.Log, len(got.Log) >= adapterio.MaxLog)
 	if err != nil {
 		l.Log.Warn("uploading a machine's log failed", append(attrs, errorAttr(err, nil))...)
-		return
+		return false
 	}
 	l.Log.Info("uploaded a machine's log", attrs...)
+	return false
+}
+
+// countEmptyLog counts one more empty read of the machine id's log, and returns the
+// count.
+func (l *loop) countEmptyLog(machineID string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.emptyLogs[machineID]++
+	return l.emptyLogs[machineID]
 }
 
 // setLogged marks the machine id as logged, or no longer.
 func (l *loop) setLogged(machineID string, logged bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	delete(l.emptyLogs, machineID)
 	if logged {
 		l.logged[machineID] = true
 	} else {

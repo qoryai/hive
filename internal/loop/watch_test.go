@@ -363,37 +363,35 @@ func TestEachCleanupStepRunsAfterAFailure(t *testing.T) {
 	}
 }
 
-// TestAnEmptyLogIsReadAgain reads the log of a machine whose dispatch ended, while
-// the reads return an empty log, 10 seconds apart, at most 3 times, and then deletes
-// the machine. A log that a later read returns is uploaded; after 3 empty reads, the
-// fixed text NoConsoleOutput is.
+// TestAnEmptyLogIsReadAgain reads the log of a machine whose dispatch ended. While
+// the reads return an empty log, the loop deletes nothing and reads the log again at
+// the next watch, at most 3 reads in all, and then uploads the log and deletes the
+// machine. Neither the claim path nor the watch waits for the next read.
 func TestAnEmptyLogIsReadAgain(t *testing.T) {
-	bound := fmt.Sprintf(" %d reads in %d seconds", loop.EmptyLogReads, (loop.EmptyLogReads-1)*loop.EmptyLogWait/time.Second)
-	if !strings.Contains(loop.NoConsoleOutput, bound) {
-		t.Errorf("NoConsoleOutput %q does not contain %q", loop.NoConsoleOutput, bound)
-	}
 	for _, c := range []struct {
 		name  string
 		texts []string
 		want  string
 	}{
 		{"second read", []string{"", "late boot\n"}, "late boot\n"},
-		{"no output", []string{"", "", ""}, loop.NoConsoleOutput},
+		{"no output", []string{"", "", ""}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.machines.logTexts = c.texts
 			h.apiary.setDispatched(dispatchA, loop.ErrGone)
 			h.start()
-			h.send(claimResult{claim: newClaim(dispatchA), ok: true})
-			for i := 1; i < len(c.texts); i++ {
-				h.clock.waitPending(t, loop.EmptyLogWait, loop.WatchInterval-time.Duration(i-1)*loop.EmptyLogWait)
-				h.clock.Advance(loop.EmptyLogWait)
+			h.claim(newClaim(dispatchA))
+			for range len(c.texts) - 1 {
+				equal(t, "the machine logs", h.apiary.takeUploads(), nil)
+				h.tick()
 			}
-			h.idle()
 			equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{dispatchA, c.want, false}})
 			reads := slices.Repeat([]string{"log " + machineID(1)}, len(c.texts))
 			equal(t, "the adapter's calls", h.machines.takeCalls(), slices.Concat([]string{"check", "make " + dispatchA + " " + pool}, reads, []string{"delete " + machineID(1)}))
+			if got := len(h.find("the machine's log is empty, and the next watch reads it again")); got != len(c.texts)-1 {
+				t.Errorf("the log has %d lines for an empty read, want %d", got, len(c.texts)-1)
+			}
 			if err := h.stop(); err != nil {
 				t.Error(err)
 			}
@@ -401,19 +399,25 @@ func TestAnEmptyLogIsReadAgain(t *testing.T) {
 	}
 }
 
-// TestAStopDuringAnEmptyLogWaitUploadsNoLog stops the loop while it waits to read an
-// empty log again: the loop returns and uploads no log.
-func TestAStopDuringAnEmptyLogWaitUploadsNoLog(t *testing.T) {
+// TestAStrayWithAnEmptyLogIsReadAgain leaves a stray whose dispatch_id is not a
+// dispatch id while its log is empty, reads the log again at each next watch, and at
+// the third empty read uploads the empty log and deletes the stray.
+func TestAStrayWithAnEmptyLogIsReadAgain(t *testing.T) {
 	h := newHarness(t)
-	h.machines.logTexts = []string{""}
-	h.apiary.setDispatched(dispatchA, loop.ErrGone)
+	h.machines.logText = ""
 	h.start()
-	h.send(claimResult{claim: newClaim(dispatchA), ok: true})
-	h.clock.waitPending(t, loop.EmptyLogWait, loop.WatchInterval)
+	h.machines.add("i-s", "not-a-dispatch", contracts.MachineRunning, epoch)
+	h.machines.takeCalls()
+	for range loop.EmptyLogReads - 1 {
+		h.tick()
+		equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s"})
+	}
+	h.tick()
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
+	equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{"not-a-dispatch", "", false}})
 	if err := h.stop(); err != nil {
 		t.Error(err)
 	}
-	equal(t, "the machine logs", h.apiary.takeUploads(), nil)
 }
 
 // TestALogAtTheBoundIsTruncated uploads a log of the adapter's 768 KiB bound as
