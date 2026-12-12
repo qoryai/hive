@@ -368,6 +368,10 @@ func TestEachCleanupStepRunsAfterAFailure(t *testing.T) {
 // the machine. A log that a later read returns is uploaded; after 3 empty reads, the
 // fixed text NoConsoleOutput is.
 func TestAnEmptyLogIsReadAgain(t *testing.T) {
+	bound := fmt.Sprintf(" %d reads in %d seconds", loop.EmptyLogReads, (loop.EmptyLogReads-1)*loop.EmptyLogWait/time.Second)
+	if !strings.Contains(loop.NoConsoleOutput, bound) {
+		t.Errorf("NoConsoleOutput %q does not contain %q", loop.NoConsoleOutput, bound)
+	}
 	for _, c := range []struct {
 		name  string
 		texts []string

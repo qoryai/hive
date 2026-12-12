@@ -592,7 +592,8 @@ func TestTerminate(t *testing.T) {
 	}
 }
 
-// TestConsole pins the input, the decoding and the empty output.
+// TestConsole pins the input, the decoding, and the read without Latest after an
+// empty latest output.
 func TestConsole(t *testing.T) {
 	const text = "boot\r\nqory-machine-exit status=0 opened=yes\r\n"
 	out := aws.String(base64.StdEncoding.EncodeToString([]byte(text)))
@@ -613,6 +614,23 @@ func TestConsole(t *testing.T) {
 	if got, err := c.Console(context.Background(), id); err != nil || got != "" {
 		t.Errorf("no output: text %q, error %v", got, err)
 	}
+	if want := (&ec2.GetConsoleOutputInput{InstanceId: aws.String(id)}); len(f.consoles) != 3 || !reflect.DeepEqual(f.consoles[2], want) {
+		t.Errorf("no output: inputs %+v, want a second read %+v", f.consoles, want)
+	}
+
+	// An empty latest output is read again without Latest.
+	f.console = func(in *ec2.GetConsoleOutputInput) (*ec2.GetConsoleOutputOutput, error) {
+		if aws.ToBool(in.Latest) {
+			return &ec2.GetConsoleOutputOutput{}, nil
+		}
+		return &ec2.GetConsoleOutputOutput{Output: aws.String(base64.StdEncoding.EncodeToString([]byte(text)))}, nil
+	}
+	if got, err := c.Console(context.Background(), id); err != nil || got != text {
+		t.Errorf("empty latest output: text %q, error %v", got, err)
+	}
+	f.console = func(*ec2.GetConsoleOutputInput) (*ec2.GetConsoleOutputOutput, error) {
+		return &ec2.GetConsoleOutputOutput{Output: out}, nil
+	}
 
 	out = aws.String("not base64!")
 	_, err = c.Console(context.Background(), id)
@@ -624,8 +642,9 @@ func TestConsole(t *testing.T) {
 	f.console = func(*ec2.GetConsoleOutputInput) (*ec2.GetConsoleOutputOutput, error) {
 		return nil, apiError("InvalidInstanceID.NotFound")
 	}
-	if _, err := c.Console(context.Background(), id); len(f.consoles) != 4 {
-		t.Errorf("NotFound: %d calls in all, want 4 with no second call, error %v", len(f.consoles), err)
+	calls := len(f.consoles)
+	if _, err := c.Console(context.Background(), id); len(f.consoles) != calls+1 {
+		t.Errorf("NotFound: %d calls, want 1 with no second call, error %v", len(f.consoles)-calls, err)
 	}
 	if _, err := c.Console(context.Background(), id); errorCode(err) != "InvalidInstanceID.NotFound" || kindOf(err) != contracts.FailureOther {
 		t.Errorf("error %v, want kind other", err)

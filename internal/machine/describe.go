@@ -119,11 +119,12 @@ func (c *Client) CheckListRights(ctx context.Context) error {
 
 // Console returns the machine's latest console output as text, or "" when EC2 has
 // none. EC2 returns the latest output only for an instance on the Nitro system; for
-// any other instance it returns UnsupportedOperation, and Console reads the output
-// again without Latest.
+// any other instance it returns UnsupportedOperation. After that error, or an empty
+// latest output, Console reads the output again without Latest, which returns the
+// output that EC2 buffers and posts shortly after the machine starts or stops.
 func (c *Client) Console(ctx context.Context, id string) (string, error) {
 	out, err := c.api.GetConsoleOutput(ctx, &ec2.GetConsoleOutputInput{InstanceId: aws.String(id), Latest: aws.Bool(true)})
-	if errorCode(err) == codeUnsupported {
+	if errorCode(err) == codeUnsupported || err == nil && aws.ToString(out.Output) == "" {
 		out, err = c.api.GetConsoleOutput(ctx, &ec2.GetConsoleOutputInput{InstanceId: aws.String(id)})
 	}
 	if err != nil {
