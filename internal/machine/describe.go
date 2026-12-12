@@ -118,8 +118,9 @@ func (c *Client) CheckListRights(ctx context.Context) error {
 }
 
 // ConsoleLimit is the most bytes of console output that GetConsoleOutput returns:
-// 64 KiB, the last part of a longer output. This cap was observed on EC2; the EC2
-// documentation does not state it.
+// 64 KiB, the last part of a longer output. This cap was observed on EC2. Neither the
+// GetConsoleOutput page of the Amazon EC2 API Reference nor the page "Instance console
+// output" of the Amazon EC2 User Guide states it.
 const ConsoleLimit = 64 << 10
 
 // Console returns the machine's latest console output as text, or "" when EC2 has
@@ -128,11 +129,17 @@ const ConsoleLimit = 64 << 10
 // instance on the Nitro system; for any other instance it returns
 // UnsupportedOperation. After that error, or an empty latest output, Console reads the
 // output again without Latest, which returns the output that EC2 buffers and posts
-// shortly after the machine starts or stops.
+// shortly after the machine starts or stops. When that read fails after an empty
+// latest output, Console returns "" and no error.
 func (c *Client) Console(ctx context.Context, id string) (text string, cut bool, err error) {
 	out, err := c.api.GetConsoleOutput(ctx, &ec2.GetConsoleOutputInput{InstanceId: aws.String(id), Latest: aws.Bool(true)})
-	if errorCode(err) == codeUnsupported || err == nil && aws.ToString(out.Output) == "" {
+	switch {
+	case errorCode(err) == codeUnsupported:
 		out, err = c.api.GetConsoleOutput(ctx, &ec2.GetConsoleOutputInput{InstanceId: aws.String(id)})
+	case err == nil && aws.ToString(out.Output) == "":
+		if out, err = c.api.GetConsoleOutput(ctx, &ec2.GetConsoleOutputInput{InstanceId: aws.String(id)}); err != nil {
+			return "", false, nil
+		}
 	}
 	if err != nil {
 		return "", false, wrap("GetConsoleOutput", err)

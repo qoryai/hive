@@ -308,8 +308,9 @@ type loop struct {
 	// succeeded, a delete was accepted, or the machine reached its cleanup with no log
 	// read. An id leaves when its entry leaves the journal.
 	logged map[string]bool
-	// emptyLogs is the number of empty reads of each machine id's log since the id
-	// last counted as logged.
+	// emptyLogs is the number of empty reads of each machine id's log that left the
+	// machine for a later watch. An id leaves when it counts as logged, or no longer,
+	// and when no entry and no stray of the watch has it.
 	emptyLogs map[string]int
 	// sentEnd is the last machine-end state done for each entry, so that a state goes
 	// out once per change, or [machineEndStopped]. A restart starts with no record and

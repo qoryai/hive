@@ -378,7 +378,9 @@ func TestAnEmptyLogIsReadAgain(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness(t)
-			h.machines.logTexts = c.texts
+			for _, text := range c.texts {
+				h.machines.logAnswers = append(h.machines.logAnswers, logAnswer{text: text})
+			}
 			h.apiary.setDispatched(dispatchA, loop.ErrGone)
 			h.start()
 			h.claim(newClaim(dispatchA))
@@ -420,6 +422,120 @@ func TestAStrayWithAnEmptyLogIsReadAgain(t *testing.T) {
 	}
 }
 
+// TestAStrayThatLeavesTheListLosesItsEmptyReads drops the count of empty reads of a
+// stray that is no longer listed, so a stray listed again gets EmptyLogReads reads
+// before its delete.
+func TestAStrayThatLeavesTheListLosesItsEmptyReads(t *testing.T) {
+	h := newHarness(t)
+	h.machines.logText = ""
+	h.start()
+	stray := contracts.Machine{ID: "i-s", DispatchID: "not-a-dispatch", State: contracts.MachineRunning}
+	h.machines.add(stray.ID, stray.DispatchID, stray.State, epoch)
+	h.machines.takeCalls()
+	h.tick()
+	h.machines.drop("i-s")
+	h.tick()
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s"})
+	h.machines.add(stray.ID, stray.DispatchID, stray.State, epoch)
+	for range loop.EmptyLogReads - 1 {
+		h.tick()
+		equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s"})
+	}
+	h.tick()
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
+	if err := h.stop(); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestAnEmptyLogDefersTheCleanup reads an empty log on each path that cleans up a
+// machine: stopped, past its lifetime, a first dispatched refused 409 lease_expired,
+// and a stray with a dispatch id. Until the read number EmptyLogReads, each watch reads
+// the log again and sends no dispatched, no machine log and no machine-end, and the
+// journal stays as it was after the first read. That read uploads the empty log,
+// deletes the machine and sends gone once.
+func TestAnEmptyLogDefersTheCleanup(t *testing.T) {
+	short := func(e journal.Entry) journal.Entry { e.MaxLifetimeMinutes = 15; return e }
+	for _, c := range []struct {
+		name, dispatchID, machineID string
+		// first makes the first read of the log.
+		first func(h *harness)
+	}{
+		{"stopped", dispatchA, "i-a", func(h *harness) {
+			h.setEntries(dispatched(dispatchA, "i-a"))
+			h.machines.add("i-a", dispatchA, contracts.MachineStopped, epoch)
+			h.start()
+			h.tick()
+		}},
+		{"lifetime", dispatchA, "i-a", func(h *harness) {
+			h.setEntries(short(dispatched(dispatchA, "i-a")))
+			h.machines.add("i-a", dispatchA, contracts.MachineRunning, epoch.Add(loop.WatchInterval-30*time.Minute-time.Second))
+			h.start()
+			h.tick()
+		}},
+		{"lease_expired", dispatchA, machineID(1), func(h *harness) {
+			h.apiary.setDispatched(dispatchA, fmt.Errorf("Qory Apiary answered: %w", loop.ErrLeaseExpired))
+			h.start()
+			h.claim(newClaim(dispatchA))
+		}},
+		{"stray", dispatchC, "i-s", func(h *harness) {
+			h.apiary.setDispatched(dispatchC, loop.ErrGone)
+			h.start()
+			h.machines.add("i-s", dispatchC, contracts.MachineRunning, epoch)
+			h.tick()
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.machines.logText = ""
+			c.first(h)
+			entries := h.entries()
+			for i := 1; i < loop.EmptyLogReads; i++ {
+				calls := h.machines.takeCalls()
+				if len(calls) == 0 || calls[len(calls)-1] != "log "+c.machineID || slices.Contains(calls, "delete "+c.machineID) {
+					t.Errorf("read %d: the adapter's calls are %v, want a read and no delete", i, calls)
+				}
+				for _, call := range h.apiary.takeCalls() {
+					if strings.HasPrefix(call, "machine-") || i > 1 && strings.HasPrefix(call, "dispatched ") {
+						t.Errorf("read %d: Qory Apiary got %q", i, call)
+					}
+				}
+				equal(t, "the journal", h.entries(), entries)
+				h.tick()
+			}
+			equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + c.machineID, "delete " + c.machineID})
+			equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + c.dispatchID + " false", "machine-end " + c.dispatchID + " gone"})
+			equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{c.dispatchID, "", false}})
+			equal(t, "the journal", h.entries(), nil)
+			if err := h.stop(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// TestAReadErrorAfterAnEmptyLog runs the cleanup on after a failed read that follows an
+// empty read: the machine is deleted with no machine log, and gone is sent.
+func TestAReadErrorAfterAnEmptyLog(t *testing.T) {
+	h := newHarness(t)
+	h.machines.logAnswers = []logAnswer{{}, {err: errors.New("the vendor's answer was lost")}}
+	h.setEntries(dispatched(dispatchA, "i-a"))
+	h.machines.add("i-a", dispatchA, contracts.MachineStopped, epoch)
+	h.start()
+	h.machines.takeCalls()
+	h.tick()
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-a"})
+	h.tick()
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-a", "delete i-a"})
+	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-end " + dispatchA + " gone"})
+	if len(h.find("reading a machine's log failed")) != 1 {
+		t.Error("the log has no line for the failed read")
+	}
+	if err := h.stop(); err != nil {
+		t.Error(err)
+	}
+}
+
 // TestALogAtTheBoundIsTruncated uploads a log of the adapter's 768 KiB bound as
 // truncated, a shorter one as whole, and a short one that the answer marks truncated
 // as truncated.
@@ -434,8 +550,7 @@ func TestALogAtTheBoundIsTruncated(t *testing.T) {
 	} {
 		t.Run(fmt.Sprint(c.size), func(t *testing.T) {
 			h := newHarness(t)
-			h.machines.logText = strings.Repeat("a", c.size)
-			h.machines.logCut = c.cut
+			h.machines.logAnswers = []logAnswer{{text: strings.Repeat("a", c.size), truncated: c.cut}}
 			h.apiary.setDispatched(dispatchA, loop.ErrGone)
 			h.start()
 			h.claim(newClaim(dispatchA))

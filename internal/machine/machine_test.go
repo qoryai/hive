@@ -593,7 +593,7 @@ func TestTerminate(t *testing.T) {
 }
 
 // TestConsole pins the input, the decoding, and the read without Latest after an
-// empty latest output.
+// empty latest output, whose failure returns no output.
 func TestConsole(t *testing.T) {
 	const text = "boot\r\nqory-machine-exit status=0 opened=yes\r\n"
 	out := aws.String(base64.StdEncoding.EncodeToString([]byte(text)))
@@ -627,6 +627,17 @@ func TestConsole(t *testing.T) {
 	}
 	if got, _, err := c.Console(context.Background(), id); err != nil || got != text {
 		t.Errorf("empty latest output: text %q, error %v", got, err)
+	}
+
+	// After an empty latest output, a failed read without Latest returns no output.
+	f.console = func(in *ec2.GetConsoleOutputInput) (*ec2.GetConsoleOutputOutput, error) {
+		if aws.ToBool(in.Latest) {
+			return &ec2.GetConsoleOutputOutput{}, nil
+		}
+		return nil, apiError("InternalError")
+	}
+	if got, cut, err := c.Console(context.Background(), id); err != nil || got != "" || cut {
+		t.Errorf("empty latest output, failed read: text %q, cut %t, error %v", got, cut, err)
 	}
 	f.console = func(*ec2.GetConsoleOutputInput) (*ec2.GetConsoleOutputOutput, error) {
 		return &ec2.GetConsoleOutputOutput{Output: out}, nil

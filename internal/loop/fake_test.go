@@ -295,6 +295,13 @@ func (a *fakeApiary) claimCount() int {
 	return a.claimed
 }
 
+// logAnswer is the result of one read of the fake adapter's log.
+type logAnswer struct {
+	text      string
+	truncated bool
+	err       error
+}
+
 // fakeMachines is a machine adapter with machines in memory.
 type fakeMachines struct {
 	mu        sync.Mutex
@@ -308,12 +315,10 @@ type fakeMachines struct {
 	logErr    error
 	deleteErr []error
 	logText   string
-	// logCut is the truncated of each log answer.
-	logCut bool
-	// logTexts, when set, are the answers of the next reads of the log, in order;
+	// logAnswers, when set, are the results of the next reads of the log, in order;
 	// after them, a read returns logText.
-	logTexts  []string
-	startData []byte
+	logAnswers []logAnswer
+	startData  []byte
 	// specs are the machine specs of each make, in order.
 	specs []contracts.MachineSpec
 	// otherType, when set, is the machine type of each make answer in place of
@@ -384,12 +389,12 @@ func (m *fakeMachines) Log(_ context.Context, id string) (contracts.MachinesLogA
 	if m.logErr != nil {
 		return contracts.MachinesLogAnswer{}, m.logErr
 	}
-	if len(m.logTexts) > 0 {
-		text := m.logTexts[0]
-		m.logTexts = m.logTexts[1:]
-		return contracts.MachinesLogAnswer{Log: text}, nil
+	if len(m.logAnswers) > 0 {
+		a := m.logAnswers[0]
+		m.logAnswers = m.logAnswers[1:]
+		return contracts.MachinesLogAnswer{Log: a.text, Truncated: a.truncated}, a.err
 	}
-	return contracts.MachinesLogAnswer{Log: m.logText, Truncated: m.logCut}, nil
+	return contracts.MachinesLogAnswer{Log: m.logText}, nil
 }
 
 func (m *fakeMachines) Delete(_ context.Context, id string) (contracts.MachinesDeleteAnswer, error) {

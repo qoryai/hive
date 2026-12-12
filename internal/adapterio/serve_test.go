@@ -287,6 +287,42 @@ func TestLogAnswer(t *testing.T) {
 	}
 }
 
+// TestLogAnswerKeepsALogThatFits keeps the whole text when the answer with it fits,
+// and otherwise cuts the fewest bytes. The answer with the whole text is not truncated,
+// and each cut answer is, so a cut answer can be longer than the whole one. The texts
+// are the 688,565 bytes "a" and 60,000 bytes U+0001 of a review, and the same with the
+// "a" part sized so that the answer with the whole text is exactly 1 MiB.
+func TestLogAnswerKeepsALogThatFits(t *testing.T) {
+	frame, err := adapterio.Encode(contracts.MachinesLogAnswer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exact := contracts.MaxMachinesAnswer - 1 - len(frame) - 6*60000
+	for _, n := range []int{688565, exact} {
+		text := strings.Repeat("a", n) + strings.Repeat("\x01", 60000)
+		whole, err := adapterio.Encode(contracts.MachinesLogAnswer{Log: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := adapterio.LogAnswer(text, false)
+		b, err := adapterio.Encode(a)
+		switch {
+		case err != nil || len(b)+1 > contracts.MaxMachinesAnswer:
+			t.Errorf("%d bytes of a: an answer of %d bytes, %v", n, len(b), err)
+		case len(whole)+1 <= contracts.MaxMachinesAnswer && (a.Log != text || a.Truncated):
+			t.Errorf("%d bytes of a: the whole text fits, but the log is %d bytes, truncated %t", n, len(a.Log), a.Truncated)
+		case len(whole)+1 > contracts.MaxMachinesAnswer && !a.Truncated:
+			t.Errorf("%d bytes of a: the whole text does not fit, but the answer is not truncated", n)
+		}
+		if a.Truncated {
+			longer, err := adapterio.Encode(contracts.MachinesLogAnswer{Log: text[len(text)-len(a.Log)-1:], Truncated: true})
+			if err == nil && len(longer)+1 <= contracts.MaxMachinesAnswer {
+				t.Errorf("%d bytes of a: a log of %d bytes fits, and the log is %d bytes", n, len(a.Log)+1, len(a.Log))
+			}
+		}
+	}
+}
+
 func TestServeRefusesSecretMessage(t *testing.T) {
 	data := []byte(`{"version":1,"run_code":"qecr_MARKERc0ffee7a1b","gateway":{"url":"https://gateway.example.com:8443","address":"10.0.1.5"}}`)
 	enc := base64.StdEncoding.EncodeToString(data)

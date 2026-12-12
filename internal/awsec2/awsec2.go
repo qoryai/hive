@@ -481,8 +481,8 @@ func listState(s string) (string, bool) {
 
 // Log reads the machine's latest console output and keeps the end that fits a log
 // answer, as adapterio.LogAnswer cuts it: valid UTF-8 with U+0000 replaced, at most
-// 768 KiB, and an answer of at most 1 MiB. The answer is truncated when EC2 or that
-// cut kept only the last part of the output.
+// 768 KiB, and an answer of at most 1 MiB. The answer is truncated when EC2, or the
+// 768 KiB or 1 MiB bound, kept only the last part of the output.
 func (h *Handler) Log(ctx context.Context, _ string, req contracts.MachinesLog) (contracts.MachinesLogAnswer, error) {
 	c, err := h.client(ctx)
 	if err != nil {
