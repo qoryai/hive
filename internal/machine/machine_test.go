@@ -662,16 +662,16 @@ func TestConsole(t *testing.T) {
 	}
 }
 
-// TestConsoleCut checks that output of ConsoleLimit bytes or more counts as cut, and
+// TestConsoleCut checks that output of 65,535 bytes or more counts as cut, and
 // shorter output as whole.
 func TestConsoleCut(t *testing.T) {
 	for _, c := range []struct {
 		size int
 		cut  bool
 	}{
-		{ConsoleLimit - 1, false},
-		{ConsoleLimit, true},
-		{ConsoleLimit + 1000, true},
+		{65534, false},
+		{65535, true},
+		{66535, true},
 	} {
 		text := strings.Repeat("a", c.size)
 		f := &fakeAPI{console: func(*ec2.GetConsoleOutputInput) (*ec2.GetConsoleOutputOutput, error) {

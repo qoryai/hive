@@ -289,9 +289,8 @@ func TestLogAnswer(t *testing.T) {
 
 // TestLogAnswerKeepsALogThatFits keeps the whole text when the answer with it fits,
 // and otherwise cuts the fewest bytes. The answer with the whole text is not truncated,
-// and each cut answer is, so a cut answer can be longer than the whole one. The texts
-// are the 688,565 bytes "a" and 60,000 bytes U+0001 of a review, and the same with the
-// "a" part sized so that the answer with the whole text is exactly 1 MiB.
+// and each cut answer is. Each text is 60,000 bytes U+0001 after 688,565 bytes "a", or
+// after the number of bytes "a" that makes the answer with the whole text 1 MiB.
 func TestLogAnswerKeepsALogThatFits(t *testing.T) {
 	frame, err := adapterio.Encode(contracts.MachinesLogAnswer{})
 	if err != nil {

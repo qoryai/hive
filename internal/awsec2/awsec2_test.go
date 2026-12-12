@@ -1411,11 +1411,11 @@ func TestLogCut(t *testing.T) {
 	}
 }
 
-// TestLogAtTheConsoleLimit pins that log marks console output of machine.ConsoleLimit
-// bytes truncated, because EC2 returns only the last part of a longer output, and
-// keeps the whole output.
+// TestLogAtTheConsoleLimit pins that log marks console output of 65,535 bytes
+// truncated, because EC2 gives at most about the last 64 KiB, and keeps the whole
+// output.
 func TestLogAtTheConsoleLimit(t *testing.T) {
-	text := strings.Repeat("boot line\n", machine.ConsoleLimit/10) + strings.Repeat("x", machine.ConsoleLimit%10)
+	text := strings.Repeat("boot line\n", 6553) + "xxxxx"
 	f := &fakeAPI{console: func(*ec2.GetConsoleOutputInput) (*ec2.GetConsoleOutputOutput, error) {
 		return &ec2.GetConsoleOutputOutput{Output: aws.String(base64.StdEncoding.EncodeToString([]byte(text)))}, nil
 	}}

@@ -117,11 +117,10 @@ func (c *Client) CheckListRights(ctx context.Context) error {
 	return wrap("DescribeInstances dry run", err)
 }
 
-// ConsoleLimit is the most bytes of console output that GetConsoleOutput returns:
-// 64 KiB, the last part of a longer output. This cap was observed on EC2. Neither the
-// GetConsoleOutput page of the Amazon EC2 API Reference nor the page "Instance console
-// output" of the Amazon EC2 User Guide states it.
-const ConsoleLimit = 64 << 10
+// ConsoleLimit is the size from which Console counts console output as cut. EC2 gives
+// at most about the last 64 KiB of console output: two logs observed were 65,535
+// bytes. AWS's documentation does not state the cap.
+const ConsoleLimit = 64<<10 - 1
 
 // Console returns the machine's latest console output as text, or "" when EC2 has
 // none, and cut, which is true when the output is [ConsoleLimit] bytes or more, so EC2

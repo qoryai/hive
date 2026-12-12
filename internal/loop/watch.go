@@ -743,13 +743,15 @@ func (l *loop) hasEmptyLog(machineID string) bool {
 
 // pruneEmptyLogs drops the count of empty reads of each machine id that neither has a
 // journal entry nor is in acted, the machine ids that the stray loop acted on in this
-// watch: a stray that is deleting or no longer listed.
+// watch: a stray that is deleting or no longer listed. It reads the journal under l.mu,
+// so a count that the claim path adds after its journal write is kept. No code holds
+// l.mu while it calls the journal.
 func (l *loop) pruneEmptyLogs(acted map[string]bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	for _, e := range l.Journal.List() {
 		acted[e.MachineID] = true
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	maps.DeleteFunc(l.emptyLogs, func(id string, _ int) bool { return !acted[id] })
 }
 
