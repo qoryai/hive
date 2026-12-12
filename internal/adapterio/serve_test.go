@@ -240,7 +240,8 @@ func TestServeFailures(t *testing.T) {
 }
 
 // TestLogAnswer checks that LogAnswer keeps the end of the text within MaxLog bytes
-// and an answer of at most 1 MiB, with U+0000 and invalid UTF-8 replaced.
+// and an answer of at most 1 MiB, with U+0000 and invalid UTF-8 replaced, and marks
+// the answer truncated when the caller or one of the bounds cut the text.
 func TestLogAnswer(t *testing.T) {
 	head := strings.Repeat("h", 1000)
 	tail := "é" + strings.Repeat("t", adapterio.MaxLog-2)
@@ -250,10 +251,16 @@ func TestLogAnswer(t *testing.T) {
 		{head + "x" + tail, "é" + strings.Repeat("t", adapterio.MaxLog-2)},
 		{head + strings.Repeat("t", adapterio.MaxLog-1) + "é", strings.Repeat("t", adapterio.MaxLog-2) + "é"},
 	} {
-		got := adapterio.LogAnswer(c.in).Log
-		if got != c.want {
-			t.Errorf("%d bytes became %d bytes, want %d", len(c.in), len(got), len(c.want))
+		a := adapterio.LogAnswer(c.in, false)
+		if a.Log != c.want || a.Truncated != (len(c.in) > adapterio.MaxLog) {
+			t.Errorf("%d bytes became %d bytes, truncated %t, want %d", len(c.in), len(a.Log), a.Truncated, len(c.want))
 		}
+	}
+	if a := adapterio.LogAnswer("boot\n", true); a.Log != "boot\n" || !a.Truncated {
+		t.Errorf("a cut text: %+v, want it truncated", a)
+	}
+	if a := adapterio.LogAnswer(strings.Repeat("t", adapterio.MaxLog), false); len(a.Log) != adapterio.MaxLog || a.Truncated {
+		t.Errorf("a text of MaxLog bytes: %d bytes, truncated %t, want it whole", len(a.Log), a.Truncated)
 	}
 	for _, text := range []string{
 		strings.Repeat("\x00", adapterio.MaxLog),
@@ -261,9 +268,12 @@ func TestLogAnswer(t *testing.T) {
 		strings.Repeat("ab\x02", adapterio.MaxLog/3) + "end",
 		strings.Repeat("é\"", adapterio.MaxLog),
 	} {
-		a := adapterio.LogAnswer(text)
+		a := adapterio.LogAnswer(text, false)
 		b, err := adapterio.Encode(a)
 		whole := len(a.Log) > adapterio.MaxLog-utf8.UTFMax
+		if !a.Truncated {
+			t.Errorf("a text of %d bytes: not truncated", len(text))
+		}
 		if err != nil || len(b)+1 > contracts.MaxMachinesAnswer || (!whole && len(b)+1 < contracts.MaxMachinesAnswer-6) || len(a.Log) > adapterio.MaxLog {
 			t.Errorf("a text of %d bytes: an answer of %d bytes, a log of %d bytes, %v", len(text), len(b), len(a.Log), err)
 		}
@@ -273,6 +283,41 @@ func TestLogAnswer(t *testing.T) {
 		status, out := serve(&handler{answer: a}, `{"version": 1, "id": "i-1"}`, "log", "--settings", "a.json")
 		if status != adapterio.ExitOK || len(out) > contracts.MaxMachinesAnswer {
 			t.Errorf("Serve: status %d, %d bytes", status, len(out))
+		}
+	}
+}
+
+// TestLogAnswerKeepsALogThatFits keeps the whole text when the answer with it fits,
+// and otherwise cuts the fewest bytes. The answer with the whole text is not truncated,
+// and each cut answer is. Each text is 60,000 bytes U+0001 after 688,565 bytes "a", or
+// after the number of bytes "a" that makes the answer with the whole text 1 MiB.
+func TestLogAnswerKeepsALogThatFits(t *testing.T) {
+	frame, err := adapterio.Encode(contracts.MachinesLogAnswer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exact := contracts.MaxMachinesAnswer - 1 - len(frame) - 6*60000
+	for _, n := range []int{688565, exact} {
+		text := strings.Repeat("a", n) + strings.Repeat("\x01", 60000)
+		whole, err := adapterio.Encode(contracts.MachinesLogAnswer{Log: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := adapterio.LogAnswer(text, false)
+		b, err := adapterio.Encode(a)
+		switch {
+		case err != nil || len(b)+1 > contracts.MaxMachinesAnswer:
+			t.Errorf("%d bytes of a: an answer of %d bytes, %v", n, len(b), err)
+		case len(whole)+1 <= contracts.MaxMachinesAnswer && (a.Log != text || a.Truncated):
+			t.Errorf("%d bytes of a: the whole text fits, but the log is %d bytes, truncated %t", n, len(a.Log), a.Truncated)
+		case len(whole)+1 > contracts.MaxMachinesAnswer && !a.Truncated:
+			t.Errorf("%d bytes of a: the whole text does not fit, but the answer is not truncated", n)
+		}
+		if a.Truncated {
+			longer, err := adapterio.Encode(contracts.MachinesLogAnswer{Log: text[len(text)-len(a.Log)-1:], Truncated: true})
+			if err == nil && len(longer)+1 <= contracts.MaxMachinesAnswer {
+				t.Errorf("%d bytes of a: a log of %d bytes fits, and the log is %d bytes", n, len(a.Log)+1, len(a.Log))
+			}
 		}
 	}
 }

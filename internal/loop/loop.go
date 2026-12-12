@@ -93,6 +93,11 @@ const (
 	// ShortWait is the wait before the next claim after a make that failed with the
 	// kind retry or other, and after a claim that failed.
 	ShortWait = 15 * time.Second
+	// EmptyLogReads is the number of reads of a machine's log while each read returns
+	// an empty log, one read per watch. A vendor can post a machine's console output
+	// some seconds after the machine starts or stops. The delete of a machine with an
+	// empty log waits at most 2 watches.
+	EmptyLogReads = 3
 	// releaseTimeout bounds a release, and the upload of a make's error after it.
 	// Both run also after the context ends.
 	releaseTimeout = 30 * time.Second
@@ -246,6 +251,7 @@ func Run(ctx context.Context, cfg Config) error {
 		Config:    cfg,
 		busy:      map[string]bool{},
 		logged:    map[string]bool{},
+		emptyLogs: map[string]int{},
 		sentEnd:   map[string]string{},
 		failedEnd: map[string]endFailure{},
 		made:      map[string]time.Time{},
@@ -302,6 +308,10 @@ type loop struct {
 	// succeeded, a delete was accepted, or the machine reached its cleanup with no log
 	// read. An id leaves when its entry leaves the journal.
 	logged map[string]bool
+	// emptyLogs is the number of empty reads of each machine id's log that left the
+	// machine for a later watch. An id leaves at each setLogged, and at the end of a
+	// watch when neither a journal entry nor a stray of that watch has it.
+	emptyLogs map[string]int
 	// sentEnd is the last machine-end state done for each entry, so that a state goes
 	// out once per change, or [machineEndStopped]. A restart starts with no record and
 	// sends the state once more.

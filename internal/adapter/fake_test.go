@@ -69,7 +69,7 @@ type config struct {
 // bigLog is a log answer whose line, with its line feed, is 1 MiB or at most 5 bytes
 // less: control characters, each escaped as 6 bytes.
 func bigLog() contracts.MachinesLogAnswer {
-	return adapterio.LogAnswer(strings.Repeat("\x01", adapterio.MaxLog))
+	return adapterio.LogAnswer(strings.Repeat("\x01", adapterio.MaxLog), false)
 }
 
 // writePID writes the process id to path through a rename, so a reader finds either

@@ -117,23 +117,37 @@ func (c *Client) CheckListRights(ctx context.Context) error {
 	return wrap("DescribeInstances dry run", err)
 }
 
+// ConsoleLimit is the size from which Console counts console output as cut. EC2 gives
+// at most about the last 64 KiB of console output: two logs observed were 65,535
+// bytes. AWS's documentation does not state the cap.
+const ConsoleLimit = 64<<10 - 1
+
 // Console returns the machine's latest console output as text, or "" when EC2 has
-// none. EC2 returns the latest output only for an instance on the Nitro system; for
-// any other instance it returns UnsupportedOperation, and Console reads the output
-// again without Latest.
-func (c *Client) Console(ctx context.Context, id string) (string, error) {
+// none, and cut, which is true when the output is [ConsoleLimit] bytes or more, so EC2
+// may have returned only its last part. EC2 returns the latest output only for an
+// instance on the Nitro system; for any other instance it returns
+// UnsupportedOperation. After that error, or an empty latest output, Console reads the
+// output again without Latest, which returns the output that EC2 buffers and posts
+// shortly after the machine starts or stops. When that read fails after an empty
+// latest output, Console returns "" and no error.
+func (c *Client) Console(ctx context.Context, id string) (text string, cut bool, err error) {
 	out, err := c.api.GetConsoleOutput(ctx, &ec2.GetConsoleOutputInput{InstanceId: aws.String(id), Latest: aws.Bool(true)})
-	if errorCode(err) == codeUnsupported {
+	switch {
+	case errorCode(err) == codeUnsupported:
 		out, err = c.api.GetConsoleOutput(ctx, &ec2.GetConsoleOutputInput{InstanceId: aws.String(id)})
+	case err == nil && aws.ToString(out.Output) == "":
+		if out, err = c.api.GetConsoleOutput(ctx, &ec2.GetConsoleOutputInput{InstanceId: aws.String(id)}); err != nil {
+			return "", false, nil
+		}
 	}
 	if err != nil {
-		return "", wrap("GetConsoleOutput", err)
+		return "", false, wrap("GetConsoleOutput", err)
 	}
-	text, err := base64.StdEncoding.DecodeString(aws.ToString(out.Output))
+	b, err := base64.StdEncoding.DecodeString(aws.ToString(out.Output))
 	if err != nil {
-		return "", other(fmt.Sprintf("If this repeats, check EC2's service health in this region: GetConsoleOutput returned output for %s that is not base64: %v", id, err))
+		return "", false, other(fmt.Sprintf("If this repeats, check EC2's service health in this region: GetConsoleOutput returned output for %s that is not base64: %v", id, err))
 	}
-	return string(text), nil
+	return string(b), len(b) >= ConsoleLimit, nil
 }
 
 // filter returns the EC2 filter name=values.

@@ -295,6 +295,13 @@ func (a *fakeApiary) claimCount() int {
 	return a.claimed
 }
 
+// logAnswer is the result of one read of the fake adapter's log.
+type logAnswer struct {
+	text      string
+	truncated bool
+	err       error
+}
+
 // fakeMachines is a machine adapter with machines in memory.
 type fakeMachines struct {
 	mu        sync.Mutex
@@ -308,7 +315,10 @@ type fakeMachines struct {
 	logErr    error
 	deleteErr []error
 	logText   string
-	startData []byte
+	// logAnswers, when set, are the results of the next reads of the log, in order;
+	// after them, a read returns logText.
+	logAnswers []logAnswer
+	startData  []byte
 	// specs are the machine specs of each make, in order.
 	specs []contracts.MachineSpec
 	// otherType, when set, is the machine type of each make answer in place of
@@ -378,6 +388,11 @@ func (m *fakeMachines) Log(_ context.Context, id string) (contracts.MachinesLogA
 	m.calls = append(m.calls, "log "+id)
 	if m.logErr != nil {
 		return contracts.MachinesLogAnswer{}, m.logErr
+	}
+	if len(m.logAnswers) > 0 {
+		a := m.logAnswers[0]
+		m.logAnswers = m.logAnswers[1:]
+		return contracts.MachinesLogAnswer{Log: a.text, Truncated: a.truncated}, a.err
 	}
 	return contracts.MachinesLogAnswer{Log: m.logText}, nil
 }
@@ -502,7 +517,7 @@ func newHarness(t *testing.T) *harness {
 		t:        t,
 		clock:    clock,
 		apiary:   newApiary(),
-		machines: &fakeMachines{clock: clock},
+		machines: &fakeMachines{clock: clock, logText: "boot\n"},
 		dir:      t.TempDir(),
 		logs:     &syncBuffer{},
 		done:     make(chan error, 1),

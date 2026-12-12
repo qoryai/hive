@@ -198,18 +198,27 @@ func fail(w io.Writer, kind, message string) {
 // by U+FFFD, and the longest end of the text that fits two bounds. The text is at most
 // [MaxLog] bytes, and the answer as [Serve] writes it, with its line feed, is at most
 // contracts.MaxMachinesAnswer bytes. Each cut falls at the start of a character.
-func LogAnswer(text string) contracts.MachinesLogAnswer {
+// Truncated is set when cut is true, which says the text is only the last part of the
+// console text, or when LogAnswer cuts the text.
+func LogAnswer(text string, cut bool) contracts.MachinesLogAnswer {
 	text = strings.ToValidUTF8(text, string(utf8.RuneError))
 	text = strings.ReplaceAll(text, "\x00", string(utf8.RuneError))
-	text = lastPart(text, MaxLog)
-	// fits is whether the answer with the text from byte i on fits; it is false for
-	// every i below the first that fits, and true from there on.
+	if len(text) > MaxLog {
+		text, cut = lastPart(text, MaxLog), true
+	}
+	answer := func(i int) contracts.MachinesLogAnswer {
+		return contracts.MachinesLogAnswer{Log: lastPart(text, len(text)-i), Truncated: cut || i > 0}
+	}
 	fits := func(i int) bool {
-		out, err := json.Marshal(contracts.MachinesLogAnswer{Log: lastPart(text, len(text)-i)})
+		out, err := json.Marshal(answer(i))
 		return err == nil && len(out)+1 <= contracts.MaxMachinesAnswer
 	}
-	i := sort.Search(len(text), fits)
-	return contracts.MachinesLogAnswer{Log: lastPart(text, len(text)-i)}
+	if fits(0) {
+		return answer(0)
+	}
+	// From byte 1 on, each answer is truncated, so fits is false for every i below the
+	// first that fits, and true from there on.
+	return answer(1 + sort.Search(len(text)-1, func(j int) bool { return fits(1 + j) }))
 }
 
 // lastPart returns the last bytes of text, valid UTF-8, at most limit, cut at the start

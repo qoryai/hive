@@ -1333,7 +1333,8 @@ func TestListNoLaunchTime(t *testing.T) {
 	}
 }
 
-// TestLog pins log: GetConsoleOutput with Latest for the id, and the decoded text.
+// TestLog pins log: GetConsoleOutput with Latest for the id, and the decoded text,
+// not truncated.
 func TestLog(t *testing.T) {
 	const text = "boot\r\nqory-machine-exit status=0\r\n"
 	f := &fakeAPI{console: func(*ec2.GetConsoleOutputInput) (*ec2.GetConsoleOutputOutput, error) {
@@ -1342,7 +1343,7 @@ func TestLog(t *testing.T) {
 	h, _, _ := testHandler(f)
 	status, out := serve(t, h, "log", "/nonexistent/aws-ec2.json", `{"version": 1, "id": "`+testID+`"}`)
 	a, err := adapterio.DecodeLogAnswer([]byte(strings.TrimSuffix(out, "\n")))
-	if status != adapterio.ExitOK || err != nil || a.Log != text {
+	if status != adapterio.ExitOK || err != nil || a.Log != text || a.Truncated {
 		t.Fatalf("exit status %d, output %q, error %v", status, out, err)
 	}
 	if want := (&ec2.GetConsoleOutputInput{InstanceId: aws.String(testID), Latest: aws.Bool(true)}); !reflect.DeepEqual(f.consoles[0], want) {
@@ -1379,8 +1380,8 @@ func TestLogNotNitro(t *testing.T) {
 }
 
 // TestLogCut pins that log keeps the end of a long console text that fits a log
-// answer: U+0000 and each run of invalid UTF-8 become U+FFFD, the text is at most
-// 768 KiB, and the answer, with its line feed, at most 1 MiB.
+// answer, marked truncated: U+0000 and each run of invalid UTF-8 become U+FFFD, the
+// text is at most 768 KiB, and the answer, with its line feed, at most 1 MiB.
 func TestLogCut(t *testing.T) {
 	for i, c := range []struct {
 		console, end string
@@ -1398,12 +1399,31 @@ func TestLogCut(t *testing.T) {
 		if status != adapterio.ExitOK || err != nil || len(out) > contracts.MaxMachinesAnswer || len(a.Log) > adapterio.MaxLog || !strings.HasSuffix(a.Log, c.end) || strings.Contains(a.Log, "\x00") {
 			t.Errorf("case %d: exit status %d, %d bytes of output, %d bytes of log, error %v", i, status, len(out), len(a.Log), err)
 		}
+		if !a.Truncated {
+			t.Errorf("case %d: not truncated", i)
+		}
 		if c.size != 0 && len(a.Log) != c.size {
 			t.Errorf("case %d: %d bytes of log, want %d", i, len(a.Log), c.size)
 		}
 		if c.size == 0 && len(out) < contracts.MaxMachinesAnswer-6 {
 			t.Errorf("case %d: %d bytes of output, want the end that fits 1 MiB", i, len(out))
 		}
+	}
+}
+
+// TestLogAtTheConsoleLimit pins that log marks console output of 65,535 bytes
+// truncated, because EC2 gives at most about the last 64 KiB, and keeps the whole
+// output.
+func TestLogAtTheConsoleLimit(t *testing.T) {
+	text := strings.Repeat("boot line\n", 6553) + "xxxxx"
+	f := &fakeAPI{console: func(*ec2.GetConsoleOutputInput) (*ec2.GetConsoleOutputOutput, error) {
+		return &ec2.GetConsoleOutputOutput{Output: aws.String(base64.StdEncoding.EncodeToString([]byte(text)))}, nil
+	}}
+	h, _, _ := testHandler(f)
+	status, out := serve(t, h, "log", "/nonexistent/aws-ec2.json", `{"version": 1, "id": "`+testID+`"}`)
+	a, err := adapterio.DecodeLogAnswer([]byte(strings.TrimSuffix(out, "\n")))
+	if status != adapterio.ExitOK || err != nil || a.Log != text || !a.Truncated {
+		t.Errorf("exit status %d, %d bytes of log, truncated %t, error %v", status, len(a.Log), a.Truncated, err)
 	}
 }
 

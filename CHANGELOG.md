@@ -270,6 +270,9 @@ The changes to Hive that no release contains yet, in the shape of
 
 ### Fixed
 
+- A machine log that EC2 or the adapter cut is uploaded as truncated.
+- An empty machine log is read again at the next 2 watches before the machine is deleted.
+- The EC2 adapter reads the console again without `Latest` when the latest output is empty.
 - Build with Go 1.27.4, which fixes GO-2026-6859 in the standard library: an HTTP/1
   server crash in `net/http`, from a race on `MaxBytesReader` headers.
 - `qory-machine.service` sets `SuccessAction=poweroff` and `FailureAction=poweroff` in
