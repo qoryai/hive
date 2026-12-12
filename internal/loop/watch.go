@@ -690,16 +690,31 @@ func (l *loop) lastMachineEnd(dispatchID string) string {
 	return l.sentEnd[dispatchID]
 }
 
+// NoConsoleOutput is the machine log that the loop uploads when each of the
+// [EmptyLogReads] reads returns an empty log.
+const NoConsoleOutput = "[empty: the machine's console had no output at 3 reads in 20 seconds]\n"
+
 // uploadLog reads the log of the machine and uploads it for the dispatch. A log at the
-// adapter's bound of [adapterio.MaxLog] bytes is uploaded as truncated. Once the read
-// succeeds, the machine counts as logged, also when the upload fails.
+// adapter's bound of [adapterio.MaxLog] bytes is uploaded as truncated. An empty log
+// is read again, as [EmptyLogReads] sets, and uploaded as [NoConsoleOutput]. Once a
+// read succeeds, the machine counts as logged, also when the upload fails.
 func (l *loop) uploadLog(ctx context.Context, dispatchID, machineID string, attrs []any) {
 	got, err := l.Machines.Log(ctx, machineID)
+	for i := 1; err == nil && got.Log == "" && i < EmptyLogReads; i++ {
+		l.wait(ctx, EmptyLogWait)
+		if ctx.Err() != nil {
+			return
+		}
+		got, err = l.Machines.Log(ctx, machineID)
+	}
 	if err != nil {
 		l.Log.Warn("reading a machine's log failed", append(attrs, errorAttr(err, nil))...)
 		return
 	}
 	l.setLogged(machineID, true)
+	if got.Log == "" {
+		got.Log = NoConsoleOutput
+	}
 	err = l.Apiary.MachineLog(ctx, dispatchID, got.Log, len(got.Log) >= adapterio.MaxLog)
 	if err != nil {
 		l.Log.Warn("uploading a machine's log failed", append(attrs, errorAttr(err, nil))...)

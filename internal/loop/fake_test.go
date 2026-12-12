@@ -308,6 +308,9 @@ type fakeMachines struct {
 	logErr    error
 	deleteErr []error
 	logText   string
+	// logTexts, when set, are the answers of the next reads of the log, in order;
+	// after them, a read returns logText.
+	logTexts  []string
 	startData []byte
 	// specs are the machine specs of each make, in order.
 	specs []contracts.MachineSpec
@@ -378,6 +381,11 @@ func (m *fakeMachines) Log(_ context.Context, id string) (contracts.MachinesLogA
 	m.calls = append(m.calls, "log "+id)
 	if m.logErr != nil {
 		return contracts.MachinesLogAnswer{}, m.logErr
+	}
+	if len(m.logTexts) > 0 {
+		text := m.logTexts[0]
+		m.logTexts = m.logTexts[1:]
+		return contracts.MachinesLogAnswer{Log: text}, nil
 	}
 	return contracts.MachinesLogAnswer{Log: m.logText}, nil
 }
@@ -502,7 +510,7 @@ func newHarness(t *testing.T) *harness {
 		t:        t,
 		clock:    clock,
 		apiary:   newApiary(),
-		machines: &fakeMachines{clock: clock},
+		machines: &fakeMachines{clock: clock, logText: "boot\n"},
 		dir:      t.TempDir(),
 		logs:     &syncBuffer{},
 		done:     make(chan error, 1),

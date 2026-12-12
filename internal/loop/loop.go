@@ -93,6 +93,12 @@ const (
 	// ShortWait is the wait before the next claim after a make that failed with the
 	// kind retry or other, and after a claim that failed.
 	ShortWait = 15 * time.Second
+	// EmptyLogReads is the number of reads of a machine's log while each read returns
+	// an empty log, and EmptyLogWait the wait between two of them. A vendor can post
+	// a machine's console output some seconds after the machine starts or stops, so
+	// the delete of a machine with an empty log waits at most 20 seconds.
+	EmptyLogReads = 3
+	EmptyLogWait  = 10 * time.Second
 	// releaseTimeout bounds a release, and the upload of a make's error after it.
 	// Both run also after the context ends.
 	releaseTimeout = 30 * time.Second

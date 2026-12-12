@@ -270,6 +270,10 @@ The changes to Hive that no release contains yet, in the shape of
 
 ### Fixed
 
+- The provisioner reads an empty machine log again, at most 3 times 10 seconds apart,
+  before it deletes the machine, because EC2 can post the console output some seconds
+  late. After 3 empty reads, it uploads the log `[empty: the machine's console had no
+  output at 3 reads in 20 seconds]`. Before, it uploaded an empty log.
 - Build with Go 1.27.4, which fixes GO-2026-6859 in the standard library: an HTTP/1
   server crash in `net/http`, from a race on `MaxBytesReader` headers.
 - `qory-machine.service` sets `SuccessAction=poweroff` and `FailureAction=poweroff` in

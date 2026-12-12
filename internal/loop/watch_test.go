@@ -363,6 +363,55 @@ func TestEachCleanupStepRunsAfterAFailure(t *testing.T) {
 	}
 }
 
+// TestAnEmptyLogIsReadAgain reads the log of a machine whose dispatch ended, while
+// the reads return an empty log, 10 seconds apart, at most 3 times, and then deletes
+// the machine. A log that a later read returns is uploaded; after 3 empty reads, the
+// fixed text NoConsoleOutput is.
+func TestAnEmptyLogIsReadAgain(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		texts []string
+		want  string
+	}{
+		{"second read", []string{"", "late boot\n"}, "late boot\n"},
+		{"no output", []string{"", "", ""}, loop.NoConsoleOutput},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.machines.logTexts = c.texts
+			h.apiary.setDispatched(dispatchA, loop.ErrGone)
+			h.start()
+			h.send(claimResult{claim: newClaim(dispatchA), ok: true})
+			for i := 1; i < len(c.texts); i++ {
+				h.clock.waitPending(t, loop.EmptyLogWait, loop.WatchInterval-time.Duration(i-1)*loop.EmptyLogWait)
+				h.clock.Advance(loop.EmptyLogWait)
+			}
+			h.idle()
+			equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{dispatchA, c.want, false}})
+			reads := slices.Repeat([]string{"log " + machineID(1)}, len(c.texts))
+			equal(t, "the adapter's calls", h.machines.takeCalls(), slices.Concat([]string{"check", "make " + dispatchA + " " + pool}, reads, []string{"delete " + machineID(1)}))
+			if err := h.stop(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// TestAStopDuringAnEmptyLogWaitUploadsNoLog stops the loop while it waits to read an
+// empty log again: the loop returns and uploads no log.
+func TestAStopDuringAnEmptyLogWaitUploadsNoLog(t *testing.T) {
+	h := newHarness(t)
+	h.machines.logTexts = []string{""}
+	h.apiary.setDispatched(dispatchA, loop.ErrGone)
+	h.start()
+	h.send(claimResult{claim: newClaim(dispatchA), ok: true})
+	h.clock.waitPending(t, loop.EmptyLogWait, loop.WatchInterval)
+	if err := h.stop(); err != nil {
+		t.Error(err)
+	}
+	equal(t, "the machine logs", h.apiary.takeUploads(), nil)
+}
+
 // TestALogAtTheBoundIsTruncated uploads a log of the adapter's 768 KiB bound as
 // truncated, and a shorter one as whole.
 func TestALogAtTheBoundIsTruncated(t *testing.T) {
@@ -372,7 +421,6 @@ func TestALogAtTheBoundIsTruncated(t *testing.T) {
 	}{
 		{adapterio.MaxLog, true},
 		{adapterio.MaxLog - 1, false},
-		{0, false},
 	} {
 		t.Run(fmt.Sprint(c.size), func(t *testing.T) {
 			h := newHarness(t)
