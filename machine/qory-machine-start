@@ -3,13 +3,13 @@
 # boot, once on each machine that the provisioner makes. It reads the start data, drops
 # every packet to the instance metadata service, sets up the engine proxy, starts
 # docker.service, runs qory run as the user qory in the folder
-# /var/lib/qory-machine/work, and powers the machine off when qory run exits, when any
-# step fails, or when the machine's lifetime ends.
+# /var/lib/qory-machine/work, and powers the machine off 90 seconds after qory run exits,
+# when any step fails, or when the machine's lifetime ends.
 #
 # The machine image must contain bash 5, jq, iptables, ip6tables, runuser (from
 # util-linux), systemd (shutdown, systemctl and systemd-notify), and the coreutils
-# base64, chmod, chown, head, ls, mkdir, mktemp, mv, rm and tr. It must have the user
-# qory.
+# base64, chmod, chown, head, ls, mkdir, mktemp, mv, rm, sleep and tr. It must have the
+# user qory.
 #
 # The machine image may contain the file /etc/qory/run-code-lines: the lines that qory run
 # reads after the run code in its run code file. They set where the machine gets the
@@ -311,7 +311,7 @@ docker_log() {
 	done < <(journalctl -b -u docker.service -n 20 --no-pager -o cat 2>/dev/null || true)
 }
 
-for tool in base64 chmod chown head ip6tables iptables jq ls mkdir mktemp mv rm runuser shutdown systemctl systemd-notify tr; do
+for tool in base64 chmod chown head ip6tables iptables jq ls mkdir mktemp mv rm runuser shutdown sleep systemctl systemd-notify tr; do
 	command -v "$tool" >/dev/null || fail "Install $tool in the machine image. This script runs $tool, and it is not on PATH."
 done
 
@@ -719,5 +719,10 @@ stage "qory run started"
 HOME=$home QORY_STATUS_FD=3 runuser -u qory -- qory run --run-code-file "$run_code_file" "${steps_args[@]}" --gateway "$url" 3>&2 2>&1 || status=$?
 if ((status != 0)); then
 	printf '%s\n' "Read the status lines of qory run above this line in the machine log for the cause. qory run exited with status $status." >&2
-	exit "$status"
 fi
+
+# 9. The wait. The provisioner reads the console at its next watch after the run ends,
+# up to a minute later. The machine runs 90 seconds more, so the provisioner reads the
+# console and deletes the machine while it still runs.
+sleep 90
+exit "$status"

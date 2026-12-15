@@ -43,18 +43,18 @@ const (
 )
 
 // dangerous are the commands that change the computer, start a service, or reach the
-// network, and systemd-analyze and timeout, whose results depend on the computer. The
-// stub folder has a stub for each, and the test stops before it runs the script if any
-// of them resolves outside the stub folder.
+// network, systemd-analyze and timeout, whose results depend on the computer, and sleep,
+// whose wait the tests skip. The stub folder has a stub for each, and the test stops
+// before it runs the script if any of them resolves outside the stub folder.
 var dangerous = []string{
 	"chgrp", "chown", "curl", "docker", "halt", "ip", "ip6tables", "iptables", "journalctl", "nft",
-	"poweroff", "qory", "reboot", "runuser", "shutdown", "su", "sudo", "systemctl",
+	"poweroff", "qory", "reboot", "runuser", "shutdown", "sleep", "su", "sudo", "systemctl",
 	"systemd-analyze", "systemd-notify", "timeout", "wget",
 }
 
 // tools are the real commands that the script and the stubs run. The tools folder has a
 // link to each.
-var tools = []string{"base64", "chmod", "head", "jq", "ln", "ls", "mkdir", "mktemp", "mv", "rm", "sleep", "tr"}
+var tools = []string{"base64", "chmod", "head", "jq", "ln", "ls", "mkdir", "mktemp", "mv", "rm", "tr"}
 
 // stub is the script behind every stub. It appends its name and arguments to
 // $STUB_LOG, one line per call, in one write. The curl stub returns $STUB_TOKEN for the
@@ -68,7 +68,7 @@ var tools = []string{"base64", "chmod", "head", "jq", "ln", "ls", "mkdir", "mkte
 // sends SIGTERM to the script. The journalctl stub prints $STUB_JOURNAL. The timeout
 // stub runs its command without a time limit. For the wait of systemctl
 // is-system-running, it exits with 124 when $STUB_WAIT_TIMEOUT is set, and sleeps
-// $STUB_WAIT_SLEEP seconds first when that is set. systemctl is-system-running prints
+// $STUB_WAIT_SLEEP seconds first when that is set, with the system's sleep. systemctl is-system-running prints
 // $STUB_STATE, or running, and exits with 0 only for running. The systemd-analyze stub
 // prints $STUB_CHAIN and exits with $STUB_ANALYZE_EXIT, or 0. A STUB_FAIL_ variable
 // makes one stub exit with an error. With $STUB_UPTIME_MS set, every stub adds
@@ -125,7 +125,7 @@ journalctl)
 	;;
 timeout)
 	[[ $2 != systemctl || -z ${STUB_WAIT_TIMEOUT:-} ]] || exit 124
-	[[ $2 != systemctl || -z ${STUB_WAIT_SLEEP:-} ]] || sleep "$STUB_WAIT_SLEEP"
+	[[ $2 != systemctl || -z ${STUB_WAIT_SLEEP:-} ]] || command -p sleep "$STUB_WAIT_SLEEP"
 	shift
 	"$@"
 	;;
@@ -133,7 +133,7 @@ systemd-analyze)
 	printf '%s' "${STUB_CHAIN:-}"
 	exit "${STUB_ANALYZE_EXIT:-0}"
 	;;
-systemd-notify | chown) ;;
+systemd-notify | chown | sleep) ;;
 runuser)
 	printf 'runuser-home %s\n' "$HOME" >>"$STUB_LOG"
 	printf 'runuser-notify-socket %s\n' "${NOTIFY_SOCKET-unset}" >>"$STUB_LOG"
@@ -538,6 +538,7 @@ func TestStartUnitRunsQory(t *testing.T) {
 				"runuser-status-fd 3",
 				"runuser-start-data absent",
 				"runuser-steps present",
+				"sleep 90",
 				"systemctl poweroff",
 			}
 			if !slices.Equal(r.log, want) {

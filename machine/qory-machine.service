@@ -1,8 +1,8 @@
 # The start unit of a machine that the provisioner makes. It runs
 # /usr/local/libexec/qory/qory-machine-start as root at boot, once. The script sets up the
 # Docker daemon's engine proxy before docker.service starts, runs qory run as the user
-# qory, and powers the machine off when qory run exits, when any step fails, or when the
-# machine's lifetime ends.
+# qory, and powers the machine off 90 seconds after qory run exits, when any step fails,
+# or when the machine's lifetime ends.
 #
 # Install it as /etc/systemd/system/qory-machine.service, mode 0644, and enable it.
 # Install and enable the start-data unit for the image's vendor as well: on EC2,
