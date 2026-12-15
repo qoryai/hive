@@ -270,6 +270,8 @@ The changes to Hive that no release contains yet, in the shape of
 
 ### Fixed
 
+- The start unit waits 90 seconds after `qory run` exits before it powers the machine
+  off, so the provisioner reads the machine log while the machine still runs.
 - A machine log that EC2 or the adapter cut is uploaded as truncated.
 - An empty machine log is read again at the next 2 watches before the machine is deleted.
 - The EC2 adapter reads the console again without `Latest` when the latest output is empty.

@@ -624,6 +624,10 @@ wait for it. The job waits up to 3 minutes for the boot to finish, with
 seconds. When `timeout` or `systemd-analyze` is not on `PATH`, the boot does not finish
 in time, or a command fails, the job prints nothing.
 
+After `qory run` exits, the start unit waits 90 seconds before it powers the machine
+off. The provisioner deletes the machine at its next watch and reads the console
+first, while the machine still runs.
+
 The machine image may contain the file `/etc/qory/run-code-lines`. It sets where
 the machine gets its images and the runtime from: the registry, reached through the
 gateway. After the run code, the start unit writes a newline and the file's content
