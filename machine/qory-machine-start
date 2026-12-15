@@ -713,7 +713,7 @@ print_chain() {
 }
 print_chain </dev/null >/dev/null &
 
-# 8. The run. Its exit powers the machine off, through on_exit.
+# 8. The run.
 status=0
 stage "qory run started"
 HOME=$home QORY_STATUS_FD=3 runuser -u qory -- qory run --run-code-file "$run_code_file" "${steps_args[@]}" --gateway "$url" 3>&2 2>&1 || status=$?

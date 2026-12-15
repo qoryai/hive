@@ -68,13 +68,13 @@ var tools = []string{"base64", "chmod", "head", "jq", "ln", "ls", "mkdir", "mkte
 // sends SIGTERM to the script. The journalctl stub prints $STUB_JOURNAL. The timeout
 // stub runs its command without a time limit. For the wait of systemctl
 // is-system-running, it exits with 124 when $STUB_WAIT_TIMEOUT is set, and sleeps
-// $STUB_WAIT_SLEEP seconds first when that is set, with the system's sleep. systemctl is-system-running prints
-// $STUB_STATE, or running, and exits with 0 only for running. The systemd-analyze stub
-// prints $STUB_CHAIN and exits with $STUB_ANALYZE_EXIT, or 0. A STUB_FAIL_ variable
-// makes one stub exit with an error. With $STUB_UPTIME_MS set, every stub adds
-// $STUB_UPTIME_TICK milliseconds to the number in that file and writes the sum to
-// /proc/uptime under the root folder, so the uptime moves forward between the
-// script's reads.
+// $STUB_WAIT_SLEEP seconds first when that is set, with the system's sleep. systemctl
+// is-system-running prints $STUB_STATE, or running, and exits with 0 only for running.
+// The systemd-analyze stub prints $STUB_CHAIN and exits with $STUB_ANALYZE_EXIT, or 0. A
+// STUB_FAIL_ variable makes one stub exit with an error. With $STUB_UPTIME_MS set, every
+// stub adds $STUB_UPTIME_TICK milliseconds to the number in that file and writes the sum
+// to /proc/uptime under the root folder, so the uptime moves forward between the script's
+// reads.
 const stub = `
 name=${0##*/}
 # One write per line, so the lines of the script's background job do not interleave.
@@ -1400,7 +1400,7 @@ func TestStartUnitFails(t *testing.T) {
 		{name: "/etc/qory not writable", stage: "firewall set", readOnly: "/etc/qory", ran: "ip6tables -w -t raw -I OUTPUT -d fd00:ec2::254 -j DROP", want: "Check that root can write {root}/etc/qory. Writing {root}/etc/qory/engine-proxy.json failed."},
 		{name: "/run/qory-machine not writable", stage: "Docker started", readOnly: "/run/qory-machine", ran: "systemctl start docker.service", want: "Check that root can write {root}/run/qory-machine. Writing {root}/run/qory-machine/run-code failed."},
 		{
-			name: "qory run fails", stage: "qory run started", vars: []string{"STUB_QORY_EXIT=3", "STUB_QORY_OUTPUT=1"}, status: 3, ran: "runuser-status-fd 3",
+			name: "qory run fails", stage: "qory run started", vars: []string{"STUB_QORY_EXIT=3", "STUB_QORY_OUTPUT=1"}, status: 3, ran: "sleep 90",
 			stdout: "agent: a line of the agent's output\n",
 			want:   "qory run: a status line\nRead the status lines of qory run above this line in the machine log for the cause. qory run exited with status 3.",
 		},
