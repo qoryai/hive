@@ -96,7 +96,8 @@ func TestNoLogLineContainsTheRunCode(t *testing.T) {
 	h.apiary.setDispatched(dispatchC, fmt.Errorf("dispatched failed for %s: %w", runCode, loop.ErrGone))
 	h.clock.Advance(loop.WatchInterval - 3*loop.ShortWait)
 	h.clock.waitPending(t, loop.WatchInterval)
-	// At the second watch, the upload of the log fails with the run code.
+	// At the second watch, the upload of the log fails with the run code, and the
+	// machine stays for the next watch.
 	h.machines.mu.Lock()
 	h.machines.logErr = nil
 	h.machines.mu.Unlock()
@@ -105,7 +106,7 @@ func TestNoLogLineContainsTheRunCode(t *testing.T) {
 	h.apiary.mu.Unlock()
 	h.tick()
 	// The failed release keeps the claimed entry of dispatchB for the watch.
-	equal(t, "the journal", h.entries(), []journal.Entry{{DispatchID: dispatchB, Phase: journal.PhaseClaimed, MaxLifetimeMinutes: lifetime}})
+	equal(t, "the journal", h.entries(), []journal.Entry{{DispatchID: dispatchB, Phase: journal.PhaseClaimed, MaxLifetimeMinutes: lifetime}, typed(deleting(dispatchC, machineID(1)))})
 	if err := h.stop(); err != nil {
 		t.Error(err)
 	}

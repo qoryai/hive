@@ -98,6 +98,10 @@ const (
 	// some seconds after the machine starts or stops. The delete of a machine with an
 	// empty log waits at most 2 watches.
 	EmptyLogReads = 3
+	// LogUploads is the number of uploads of a machine's log while each upload fails,
+	// one upload per watch. Qory Apiary can be busy for longer than the client's
+	// retries. The delete of a machine whose log upload fails waits at most 2 watches.
+	LogUploads = 3
 	// releaseTimeout bounds a release, and the upload of a make's error after it.
 	// Both run also after the context ends.
 	releaseTimeout = 30 * time.Second
@@ -248,17 +252,18 @@ type Config struct {
 // when the journal cannot be written before a make or after it.
 func Run(ctx context.Context, cfg Config) error {
 	l := &loop{
-		Config:    cfg,
-		busy:      map[string]bool{},
-		logged:    map[string]bool{},
-		emptyLogs: map[string]int{},
-		sentEnd:   map[string]string{},
-		failedEnd: map[string]endFailure{},
-		made:      map[string]time.Time{},
-		claimed:   map[string]time.Time{},
-		goneRetry: map[string]goneRetry{},
-		pending:   map[string]string{},
-		goneDone:  map[string]time.Time{},
+		Config:     cfg,
+		busy:       map[string]bool{},
+		logged:     map[string]bool{},
+		emptyLogs:  map[string]int{},
+		failedLogs: map[string]int{},
+		sentEnd:    map[string]string{},
+		failedEnd:  map[string]endFailure{},
+		made:       map[string]time.Time{},
+		claimed:    map[string]time.Time{},
+		goneRetry:  map[string]goneRetry{},
+		pending:    map[string]string{},
+		goneDone:   map[string]time.Time{},
 	}
 	if l.Clock == nil {
 		l.Clock = systemClock{}
@@ -304,14 +309,17 @@ type loop struct {
 	mu     sync.Mutex
 	// busy are the dispatches that the claim path works on. The watch skips them.
 	busy map[string]bool
-	// logged are the machine ids that get no more log reads in a cleanup: the read
-	// succeeded, a delete was accepted, or the machine reached its cleanup with no log
-	// read. An id leaves when its entry leaves the journal.
+	// logged are the machine ids that get no more log reads in a cleanup: the upload
+	// succeeded, the last upload of [LogUploads] failed, a delete was accepted, or the
+	// machine reached its cleanup with no log read. An id leaves when its entry leaves
+	// the journal.
 	logged map[string]bool
 	// emptyLogs is the number of empty reads of each machine id's log that left the
-	// machine for a later watch. An id leaves at each setLogged, and at the end of a
-	// watch when neither a journal entry nor a stray of that watch has it.
-	emptyLogs map[string]int
+	// machine for a later watch, and failedLogs the number of failed uploads that did.
+	// An id leaves both at each setLogged, and at the end of a watch when neither a
+	// journal entry nor a stray of that watch has it.
+	emptyLogs  map[string]int
+	failedLogs map[string]int
 	// sentEnd is the last machine-end state done for each entry, so that a state goes
 	// out once per change, or [machineEndStopped]. A restart starts with no record and
 	// sends the state once more.
