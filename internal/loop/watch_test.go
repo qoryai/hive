@@ -1094,6 +1094,33 @@ func TestAStrayOfAnEndedDispatchStaysUntilItStops(t *testing.T) {
 	}
 }
 
+// TestAStrayOfAnEndedDispatchIsCleanedUpAfterTheStopWait keeps a listed machine with
+// no journal entry that still runs after dispatched for its dispatch id returned 410
+// gone, with no read of its log, until StopWait has passed since the first 410. The
+// watches in between keep the time of the first 410. At that watch, the 410 reads and
+// uploads the log, deletes the machine and sends gone.
+func TestAStrayOfAnEndedDispatchIsCleanedUpAfterTheStopWait(t *testing.T) {
+	h := newHarness(t)
+	h.apiary.setDispatched(dispatchC, loop.ErrGone)
+	h.start()
+	h.machines.add("i-s", dispatchC, contracts.MachineRunning, epoch)
+	h.machines.takeCalls()
+	for range loop.StopWait / loop.WatchInterval {
+		h.tick()
+		equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s")})
+		equal(t, "the adapter's calls", h.machines.takeCalls(), nil)
+		equal(t, "the journal", h.entries(), nil)
+	}
+	h.tick()
+	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s"), "machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone"})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
+	equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{dispatchC, "boot\n", false}})
+	equal(t, "the journal", h.entries(), nil)
+	if err := h.stop(); err != nil {
+		t.Error(err)
+	}
+}
+
 // TestAStrayOfAnEndedDispatchIsCleanedUp cleans up a listed machine with no journal
 // entry when dispatched for its dispatch id returns 409 lease_expired or a signed 403
 // forbidden, and sends gone.
