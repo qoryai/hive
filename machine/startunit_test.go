@@ -386,9 +386,9 @@ func (e *env) environ(vars ...string) []string {
 
 // run runs qory-machine-start once and checks what every run must leave: no secret
 // marker in stdout, stderr or the stubs' arguments, no token marker in stdout or stderr,
-// no run code file, no start data file unless dataStays is set, and systemctl poweroff
-// as the last command. A folder at the start data file's path may stay, since rm -f
-// does not remove a folder.
+// no run code file, no start data file and no blocked addresses file unless dataStays is
+// set, and systemctl poweroff as the last command. A folder at either file's path may
+// stay, since rm -f does not remove a folder.
 func (e *env) run(t *testing.T, sh string, vars ...string) result {
 	t.Helper()
 	r := e.runScript(t, sh, "qory-machine-start", vars...)
@@ -397,6 +397,9 @@ func (e *env) run(t *testing.T, sh string, vars ...string) result {
 	}
 	if info, err := os.Lstat(e.data); !e.dataStays && !errors.Is(err, fs.ErrNotExist) && (err != nil || !info.IsDir()) {
 		t.Errorf("the start data file exists after the script exits: %v", err)
+	}
+	if info, err := os.Lstat(e.root + blockedFile); !e.dataStays && !errors.Is(err, fs.ErrNotExist) && (err != nil || !info.IsDir()) {
+		t.Errorf("the blocked addresses file exists after the script exits: %v", err)
 	}
 	if got := r.log[len(r.log)-1]; got != "systemctl poweroff" {
 		t.Errorf("the last command is %q, want systemctl poweroff", got)
@@ -526,8 +529,9 @@ func TestStartUnitRunsQory(t *testing.T) {
 				}
 				write(t, e.root+"/etc/docker/daemon.json", c.daemonJSON)
 			}
-			// A writer that was killed before its rename left this temporary file.
+			// A writer that was killed before its renames left these temporary files.
 			write(t, filepath.Dir(e.data)+"/.start-data.Ab12Cd", "left by a killed writer")
+			write(t, filepath.Dir(e.data)+"/.blocked-addresses.Ab12Cd", "left by a killed writer")
 			r := e.run(t, sh, "STUB_QORY_OUTPUT=1")
 			if got := entries(t, filepath.Dir(e.data)); len(got) != 0 {
 				t.Errorf("the start data folder contains %q after the run, want no file", got)
@@ -2027,7 +2031,7 @@ func TestStartUnitFiles(t *testing.T) {
 	}
 
 	// The start script drops the packets to the addresses that the start-data unit writes,
-	// and has none of its own.
+	// and contains no address.
 	for _, address := range strings.Fields(ec2Blocked) {
 		if strings.Contains(read(t, "qory-machine-start"), address) {
 			t.Errorf("qory-machine-start contains the address %s", address)
