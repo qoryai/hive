@@ -190,7 +190,10 @@ func (l *loop) uploadMakeError(ctx context.Context, id, text string, startData [
 }
 
 // dispatched sends dispatched for the entry e, which is made or dispatched, with the
-// entry's machine type. On 204, a made entry becomes dispatched. On 410 gone or 409
+// entry's machine type. On 204, a made entry becomes dispatched. On 410 gone, the
+// machine stays until [StopWait] has passed since the first 410, as [loop.waitsForStop]
+// counts, and the next watch sends dispatched again. The watch cleans up the machine
+// once it stops, with no dispatched, and a 410 after the wait cleans it up. On 409
 // lease_expired, the machine is cleaned up. Any other failure is logged, and the next
 // watch sends dispatched again.
 func (l *loop) dispatched(ctx context.Context, e journal.Entry) {
@@ -205,6 +208,8 @@ func (l *loop) dispatched(ctx context.Context, e journal.Entry) {
 		}
 		l.Log.Info("sent dispatched", attrs...)
 	case err == nil:
+	case errors.Is(err, ErrGone) && l.waitsForStop(e.MachineID):
+		l.Log.Info("the dispatch ended, and the machine stays until it stops", attrs...)
 	case errors.Is(err, ErrGone):
 		l.Log.Info("the dispatch ended", attrs...)
 		l.cleanUp(ctx, e)

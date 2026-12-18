@@ -17,14 +17,16 @@
 //     release after a make returns 204 or 409 lease_expired, it then uploads the
 //     make's error as the dispatch's machine log.
 //   - The watch lists the pool's machines every 60 seconds. It sends dispatched again
-//     for each machine, and it cleans up each machine whose dispatch ended, that
-//     stopped, or that ran longer than its lifetime and 15 minutes. It also cleans up
-//     a machine that is deleting, or that is still not listed 5 minutes after its
-//     make, with no read of its log. It adopts the listed machine of a claimed entry
-//     that stays because its release did not return 204. For each listed machine
-//     that has no journal entry and a dispatch_id in the shape of a dispatch id, it
-//     sends dispatched and, on 204, takes the machine back with a journal entry. It
-//     cleans up every other listed machine that has no journal entry.
+//     for each machine, and it cleans up each machine that stopped, or that ran
+//     longer than its lifetime and 15 minutes. A machine whose dispatch ended is
+//     cleaned up once it stops, or [StopWait] after the end, whichever comes first.
+//     It also cleans up a machine that is deleting, or that is still not listed 5
+//     minutes after its make, with no read of its log. It adopts the listed machine
+//     of a claimed entry that stays because its release did not return 204. For each
+//     listed machine that has no journal entry and a dispatch_id in the shape of a
+//     dispatch id, it sends dispatched and, on 204, takes the machine back with a
+//     journal entry. It cleans up every other listed machine that has no journal
+//     entry.
 //
 // To clean up a machine, the loop reads the machine's log through the adapter,
 // uploads it to Qory Apiary, deletes the machine and sends machine-end, which tells
@@ -102,6 +104,11 @@ const (
 	// one upload per watch. Qory Apiary can be busy for longer than the client's
 	// retries. The delete of a machine whose log upload fails waits at most 2 watches.
 	LogUploads = 3
+	// StopWait is the longest time that a machine stays after its dispatch ended,
+	// counted from the first dispatched that returned 410 gone. The machine stays
+	// until it stops, so that its log shows the end of the run: the machine powers
+	// off 90 seconds after the run exits. A restart starts the count again.
+	StopWait = 3 * time.Minute
 	// releaseTimeout bounds a release, and the upload of a make's error after it.
 	// Both run also after the context ends.
 	releaseTimeout = 30 * time.Second
@@ -262,6 +269,7 @@ func Run(ctx context.Context, cfg Config) error {
 		logged:     map[string]bool{},
 		emptyLogs:  map[string]int{},
 		failedLogs: map[string]int{},
+		runEnds:    map[string]time.Time{},
 		sentEnd:    map[string]string{},
 		failedEnd:  map[string]endFailure{},
 		made:       map[string]time.Time{},
@@ -325,6 +333,10 @@ type loop struct {
 	// journal entry nor a stray of that watch has it.
 	emptyLogs  map[string]int
 	failedLogs map[string]int
+	// runEnds is the time of the first dispatched that returned 410 gone for each
+	// machine id, which counts [StopWait]. An id leaves at the end of a watch when
+	// neither a journal entry nor a stray of that watch has it.
+	runEnds map[string]time.Time
 	// sentEnd is the last machine-end state done for each entry, so that a state goes
 	// out once per change, or [machineEndStopped]. A restart starts with no record and
 	// sends the state once more.

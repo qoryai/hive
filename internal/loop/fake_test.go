@@ -639,6 +639,14 @@ func (h *harness) tick() {
 	h.clock.waitPending(h.t, loop.WatchInterval)
 }
 
+// stopped sets the machine id stopped and runs one watch, which cleans up a machine
+// that stays after its dispatch ended.
+func (h *harness) stopped(id string) {
+	h.t.Helper()
+	h.machines.setState(id, contracts.MachineStopped)
+	h.tick()
+}
+
 // entries is the journal's entries.
 func (h *harness) entries() []journal.Entry { return h.journal.List() }
 

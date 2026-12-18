@@ -23,17 +23,17 @@
 #   - Finish before qory-machine.service starts. A systemd unit sets
 #     Before=qory-machine.service.
 # blocked-addresses has one IPv4 or IPv6 address per line, at most 16 lines, and no blank
-# or repeated line. It lists the addresses of the vendor's instance metadata service; on
-# EC2, 169.254.169.254 and fd00:ec2::254. The script drops every packet to each address
-# before the engine starts. A machine image needs this unit's script and the vendor's
+# line. It lists the addresses of the vendor's instance metadata service; on EC2,
+# 169.254.169.254 and fd00:ec2::254. The script drops every packet to each address before
+# the engine starts. A machine image needs this unit's script and the vendor's
 # start-data unit from the same hive revision.
 # The script fails when the folder path is a link, is not a folder, or is a folder that
 # another user owns. For each file, it fails on a symbolic link, on a file that is not a
 # regular file, and on a file that root does not own, and it treats an empty file as
-# missing. It fails on a blocked-addresses file with a line that is not an address, with
-# more than 16 lines, or with a repeated line. Each failure powers the machine off. The
-# script deletes each file after the read. No file from an earlier boot remains: /run is
-# a tmpfs, and each machine boots once.
+# missing. It fails on a blocked-addresses file with a line that is not an address, or
+# with more than 16 lines. Each failure powers the machine off. The script deletes each
+# file after the read. No file from an earlier boot remains: /run is a tmpfs, and each
+# machine boots once.
 
 [Unit]
 Description=Run qory on this machine, then power it off

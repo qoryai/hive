@@ -127,8 +127,9 @@ machine type:
 - On 204, the dispatch still runs. `serve` adds the machine to the journal and logs
   `took back the machine for its dispatch`. The journal has no record of the claim's
   lifetime, so `serve` gives the machine the longest lifetime, 10080 minutes.
-- On `410 gone`, `409 lease_expired` or a signed `403 forbidden`, `serve` deletes the
-  machine.
+- On `410 gone`, the dispatch ended. `serve` deletes the machine once it stops, or 3
+  minutes after the first `410 gone`.
+- On `409 lease_expired` or a signed `403 forbidden`, `serve` deletes the machine.
 - After any other failure, such as no answer, a server error, an answer with no valid
   signature or a refusal that `serve` cannot read, `serve` keeps the machine and sends
   `dispatched` again at the next watch. Once the machine has run longer than 10080
@@ -623,7 +624,7 @@ Each writer follows this rule:
   `Before=qory-machine.service`.
 
 `blocked-addresses` has one IPv4 or IPv6 address per line, at most 16 lines, and no
-blank or repeated line. It lists the addresses of the vendor's instance metadata
+blank line. It lists the addresses of the vendor's instance metadata
 service. The start-data unit for EC2 writes these two lines:
 
 ```
@@ -645,9 +646,9 @@ or empty, it prints "Install the start-data unit for this machine's vendor.
 `blocked-addresses` is missing or empty, it prints "Install the start-data unit and
 qory-machine-start from one hive revision.
 /run/qory-machine-start/blocked-addresses does not exist or is empty." It also fails on
-a `blocked-addresses` file with a line that is not an address, with more than 16 lines,
-or with a repeated line. Each failure powers the machine off. The start unit deletes
-each file after the read. A failed start-data unit for EC2 powers the machine off.
+a `blocked-addresses` file with a line that is not an address, or with more than 16
+lines. Each failure powers the machine off. The start unit deletes each file after the
+read. A failed start-data unit for EC2 powers the machine off.
 
 Just before `qory run`, the start unit writes the steps of the machine's start to
 `/var/lib/qory-machine/steps.jsonl`, owner root, mode 0644, and passes the file to
@@ -683,8 +684,8 @@ seconds. When `timeout` or `systemd-analyze` is not on `PATH`, the boot does not
 in time, or a command fails, the job prints nothing.
 
 After `qory run` exits, the start unit waits 90 seconds before it powers the machine
-off. The provisioner deletes the machine at its next watch and reads the console
-first, while the machine still runs.
+off. Once the dispatch has ended, the provisioner waits until the machine stops, at
+most 3 minutes, and then reads the console and deletes the machine.
 
 The machine image may contain the file `/etc/qory/run-code-lines`. It sets where
 the machine gets its images and the runtime from: the registry, reached through the

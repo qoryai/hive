@@ -136,9 +136,9 @@ The changes to Hive that no release contains yet, in the shape of
   which the vendor's start-data unit writes beside `start-data`: one IPv4 or IPv6
   address per line, at most 16 lines. The start-data unit for EC2 writes
   `169.254.169.254` and `fd00:ec2::254`. A missing or empty file, a line that is not an
-  address, more than 16 lines or a repeated line fails the start, and the machine powers
-  off. A machine image needs both scripts, `qory-machine-start` and the start-data
-  unit's script, from the same hive revision.
+  address or more than 16 lines fails the start, and the machine powers off. A machine
+  image needs both scripts, `qory-machine-start` and the start-data unit's script, from
+  the same hive revision.
 - A machine's lifetime may be 15 to 10080 minutes, up from 1470. A machine that `serve`
   took back stays listed for up to 10095 minutes (the lifetime 10080 plus 15) while
   sending `dispatched` keeps failing, up from 1485 minutes; the machine still powers off
@@ -299,7 +299,9 @@ The changes to Hive that no release contains yet, in the shape of
 ### Fixed
 
 - The start unit waits 90 seconds after `qory run` exits before it powers the machine
-  off, so the provisioner reads the machine log while the machine still runs.
+  off. After a dispatch ends, the provisioner waits until the machine stops, at most 3
+  minutes, before it reads the machine log and deletes the machine, so the log shows
+  the end of the run.
 - A machine log that EC2 or the adapter cut is uploaded as truncated.
 - An empty machine log is read again at the next 2 watches before the machine is deleted.
 - When the upload of a machine log fails, the machine stays, and the next 2 watches read

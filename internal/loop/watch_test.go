@@ -55,9 +55,11 @@ func TestTheWatchSendsDispatchedAgain(t *testing.T) {
 	}
 }
 
-// TestA410OnTheRepeatCleansUp cleans up a machine whose repeated dispatched returns
-// 410 gone, and keeps the other machine.
-func TestA410OnTheRepeatCleansUp(t *testing.T) {
+// TestA410KeepsTheMachineUntilItStops keeps a running machine whose repeated
+// dispatched returns 410 gone, with no read of its log, and keeps the other machine.
+// At the watch where the machine is stopped, its log is read and uploaded, the machine
+// is deleted and gone is sent, with no dispatched.
+func TestA410KeepsTheMachineUntilItStops(t *testing.T) {
 	h := newHarness(t)
 	h.start()
 	h.claim(newClaim(dispatchA))
@@ -68,12 +70,53 @@ func TestA410OnTheRepeatCleansUp(t *testing.T) {
 	h.tick()
 	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{
 		"dispatched " + dispatchA + " " + machineID(1) + " " + madeType,
+		"dispatched " + dispatchB + " " + machineID(2) + " " + madeType,
+	})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), nil)
+	equal(t, "the journal", h.entries(), []journal.Entry{typed(dispatched(dispatchA, machineID(1))), typed(dispatched(dispatchB, machineID(2)))})
+	if len(h.find("the dispatch ended, and the machine stays until it stops")) != 1 {
+		t.Error("the log has no line for the machine that stays")
+	}
+	h.stopped(machineID(1))
+	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{
 		"machine-log " + dispatchA + " false",
 		"machine-end " + dispatchA + " gone",
 		"dispatched " + dispatchB + " " + machineID(2) + " " + madeType,
 	})
 	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + machineID(1), "delete " + machineID(1)})
+	equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{dispatchA, "boot\n", false}})
 	equal(t, "the journal", h.entries(), []journal.Entry{typed(dispatched(dispatchB, machineID(2)))})
+	if err := h.stop(); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestA410CleansUpAfterTheStopWait keeps a machine that still runs after its
+// dispatched returned 410 gone, with no read of its log, until StopWait has passed
+// since the first 410. At that watch, the 410 reads and uploads the log, deletes the
+// machine and sends gone.
+func TestA410CleansUpAfterTheStopWait(t *testing.T) {
+	h := newHarness(t)
+	h.start()
+	h.claim(newClaim(dispatchA))
+	h.apiary.takeCalls()
+	h.machines.takeCalls()
+	h.apiary.setDispatched(dispatchA, loop.ErrGone)
+	for range loop.StopWait / loop.WatchInterval {
+		h.tick()
+		equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"dispatched " + dispatchA + " " + machineID(1) + " " + madeType})
+		equal(t, "the adapter's calls", h.machines.takeCalls(), nil)
+		equal(t, "the journal", h.entries(), []journal.Entry{typed(dispatched(dispatchA, machineID(1)))})
+	}
+	h.tick()
+	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{
+		"dispatched " + dispatchA + " " + machineID(1) + " " + madeType,
+		"machine-log " + dispatchA + " false",
+		"machine-end " + dispatchA + " gone",
+	})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + machineID(1), "delete " + machineID(1)})
+	equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{dispatchA, "boot\n", false}})
+	equal(t, "the journal", h.entries(), nil)
 	if len(h.find("the dispatch ended")) != 1 {
 		t.Error("the log has no line for the ended dispatch")
 	}
@@ -240,7 +283,8 @@ func TestAMachinePastItsLifetimeIsCleanedUp(t *testing.T) {
 }
 
 // TestAStrayIsCleanedUp cleans up a listed machine whose dispatch id has no journal
-// entry and whose dispatch ended, with its dispatch_id as the dispatch id, and leaves a
+// entry and whose dispatch ended, once it stops, with its dispatch_id as the dispatch
+// id, and leaves a
 // deleting stray whose dispatch_id is not a dispatch id as it is, with no entry and no
 // machine-end.
 func TestAStrayIsCleanedUp(t *testing.T) {
@@ -252,7 +296,10 @@ func TestAStrayIsCleanedUp(t *testing.T) {
 	h.machines.add("i-d", "not-a-dispatch", contracts.MachineDeleting, epoch)
 	h.machines.takeCalls()
 	h.tick()
-	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s"), "machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone"})
+	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s")})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), nil)
+	h.stopped("i-s")
+	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone"})
 	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
 	equal(t, "the journal", h.entries(), nil)
 	lines := h.find("found a machine with no journal entry")
@@ -331,6 +378,7 @@ func TestAFailedReadOfTheLogDeletesTheMachine(t *testing.T) {
 	h.apiary.setDispatched(dispatchA, loop.ErrGone)
 	h.start()
 	h.claim(newClaim(dispatchA))
+	h.stopped(machineID(1))
 	if len(h.apiary.uploads) != 0 {
 		t.Errorf("the uploads are %v", h.apiary.uploads)
 	}
@@ -349,10 +397,10 @@ func TestAFailedReadOfTheLogDeletesTheMachine(t *testing.T) {
 	}
 }
 
-// TestAnEmptyLogIsReadAgain reads the log of a machine whose dispatch ended. While
-// the reads return an empty log, the loop deletes nothing and reads the log again at
-// the next watch, at most 3 reads in all, and then uploads the log and deletes the
-// machine. Neither the claim path nor the watch waits for the next read.
+// TestAnEmptyLogIsReadAgain reads the log of a machine whose dispatch ended, once it
+// stops. While the reads return an empty log, the loop deletes nothing and reads the
+// log again at the next watch, at most 3 reads in all, and then uploads the log and
+// deletes the machine. The watch does not wait for the next read.
 func TestAnEmptyLogIsReadAgain(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -370,6 +418,7 @@ func TestAnEmptyLogIsReadAgain(t *testing.T) {
 			h.apiary.setDispatched(dispatchA, loop.ErrGone)
 			h.start()
 			h.claim(newClaim(dispatchA))
+			h.stopped(machineID(1))
 			for range len(c.texts) - 1 {
 				equal(t, "the machine logs", h.apiary.takeUploads(), nil)
 				h.tick()
@@ -469,6 +518,7 @@ func TestAnEmptyLogDefersTheCleanup(t *testing.T) {
 			h.start()
 			h.machines.add("i-s", dispatchC, contracts.MachineRunning, epoch)
 			h.tick()
+			h.stopped("i-s")
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -523,8 +573,8 @@ func TestAReadErrorAfterAnEmptyLog(t *testing.T) {
 }
 
 // TestAFailedUploadIsTriedAgain fails each upload of a machine's log on each path that
-// cleans up a machine: a stopped machine at a watch, a dispatch that ended at the claim
-// path's dispatched, and a stray with a dispatch id. Each failed upload leaves the
+// cleans up a machine: a stopped machine at a watch, a machine whose dispatch ended at
+// the claim path's dispatched and that then stops, and a stray with a dispatch id. Each failed upload leaves the
 // machine for the next watch, which reads and uploads the log again and sends no
 // machine-end, and the journal stays as it was after the first upload. The upload number
 // LogUploads fails too, and the machine is deleted and gone sent in that watch.
@@ -544,12 +594,14 @@ func TestAFailedUploadIsTriedAgain(t *testing.T) {
 			h.apiary.setDispatched(dispatchA, loop.ErrGone)
 			h.start()
 			h.claim(newClaim(dispatchA))
+			h.stopped(machineID(1))
 		}},
 		{"stray", dispatchC, "i-s", func(h *harness) {
 			h.apiary.setDispatched(dispatchC, loop.ErrGone)
 			h.start()
 			h.machines.add("i-s", dispatchC, contracts.MachineRunning, epoch)
 			h.tick()
+			h.stopped("i-s")
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -671,6 +723,7 @@ func TestALogAtTheBoundIsTruncated(t *testing.T) {
 			h.apiary.setDispatched(dispatchA, loop.ErrGone)
 			h.start()
 			h.claim(newClaim(dispatchA))
+			h.stopped(machineID(1))
 			if len(h.apiary.uploads) != 1 || len(h.apiary.uploads[0].log) != c.size || h.apiary.uploads[0].truncated != c.truncated {
 				t.Errorf("the upload is not %d bytes with truncated %t", c.size, c.truncated)
 			}
@@ -707,8 +760,8 @@ func TestAListFailureSkipsTheWatch(t *testing.T) {
 	}
 }
 
-// TestAFailedFolderSyncStillRemovesTheEntry cleans up a machine whose dispatch ended,
-// and the removal of its entry returns the error of a failed sync of the folder after
+// TestAFailedFolderSyncStillRemovesTheEntry cleans up a stopped machine, and the
+// removal of its entry returns the error of a failed sync of the folder after
 // the entry left the journal. The entry counts as removed, the log has the failed
 // removal, and the loop claims again.
 func TestAFailedFolderSyncStillRemovesTheEntry(t *testing.T) {
@@ -718,8 +771,7 @@ func TestAFailedFolderSyncStillRemovesTheEntry(t *testing.T) {
 	h.start()
 	h.claim(newClaim(dispatchA))
 	failing.setFail()
-	h.apiary.setDispatched(dispatchA, loop.ErrGone)
-	h.tick()
+	h.stopped(machineID(1))
 	equal(t, "the journal", h.entries(), nil)
 	h.idle()
 	if len(h.find("removing a dispatch from the journal failed")) != 1 {
@@ -735,8 +787,8 @@ var machineExists = fmt.Errorf("Qory Apiary answered: %w", loop.ErrMachineExists
 
 // TestAMakeFailureWithAMachineThatExistsKeepsTheEntry fails a make after the vendor
 // made the machine, and the release returns 409 machine_exists. The claimed entry
-// stays, the next watch adopts the listed machine and sends dispatched, and a later
-// 410 gone cleans the machine up.
+// stays, the next watch adopts the listed machine and sends dispatched, and after a
+// later 410 gone, the machine is cleaned up once it stops.
 func TestAMakeFailureWithAMachineThatExistsKeepsTheEntry(t *testing.T) {
 	h := newHarness(t)
 	h.machines.makeErr = &adapter.Error{Command: "make", Kind: contracts.FailureRetry, Message: "Try again later: the vendor's answer was lost"}
@@ -764,6 +816,7 @@ func TestAMakeFailureWithAMachineThatExistsKeepsTheEntry(t *testing.T) {
 	}
 	h.apiary.setDispatched(dispatchA, loop.ErrGone)
 	h.tick()
+	h.stopped("i-late")
 	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-late", "delete i-late"})
 	equal(t, "the journal", h.entries(), nil)
 	if err := h.stop(); err != nil {
@@ -976,8 +1029,8 @@ func takenBack(id, machine string) journal.Entry {
 
 // TestAStrayOfALiveDispatchIsTakenBack takes back a listed machine with no journal
 // entry when dispatched for its dispatch id returns 204. The watch then sends
-// dispatched for it as for any dispatched entry, and once the dispatch ends, it cleans
-// up the machine and sends gone once.
+// dispatched for it as for any dispatched entry, and once the dispatch ends and the
+// machine stops, it cleans up the machine and sends gone once.
 func TestAStrayOfALiveDispatchIsTakenBack(t *testing.T) {
 	h := newHarness(t)
 	h.start()
@@ -996,7 +1049,10 @@ func TestAStrayOfALiveDispatchIsTakenBack(t *testing.T) {
 	equal(t, "the adapter's calls", h.machines.takeCalls(), nil)
 	h.apiary.setDispatched(dispatchC, loop.ErrGone)
 	h.tick()
-	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s"), "machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone"})
+	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s")})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), nil)
+	h.stopped("i-s")
+	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone"})
 	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
 	equal(t, "the journal", h.entries(), nil)
 	for range 3 {
@@ -1012,12 +1068,64 @@ func TestAStrayOfALiveDispatchIsTakenBack(t *testing.T) {
 	}
 }
 
+// TestAStrayOfAnEndedDispatchStaysUntilItStops keeps a running listed machine with no
+// journal entry when dispatched for its dispatch id returns 410 gone, with no read of
+// its log, and cleans it up and sends gone at the watch where it is stopped.
+func TestAStrayOfAnEndedDispatchStaysUntilItStops(t *testing.T) {
+	h := newHarness(t)
+	h.apiary.setDispatched(dispatchC, fmt.Errorf("Qory Apiary returned 410 gone: %w", loop.ErrGone))
+	h.start()
+	h.machines.add("i-s", dispatchC, contracts.MachineRunning, epoch)
+	h.machines.takeCalls()
+	h.tick()
+	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s")})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), nil)
+	equal(t, "the journal", h.entries(), nil)
+	if len(h.find("the dispatch of the machine ended, and the machine stays until it stops")) != 1 {
+		t.Error("the log has no line for the stray that stays")
+	}
+	h.stopped("i-s")
+	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone"})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
+	equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{dispatchC, "boot\n", false}})
+	equal(t, "the journal", h.entries(), nil)
+	if err := h.stop(); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestAStrayOfAnEndedDispatchIsCleanedUpAfterTheStopWait keeps a listed machine with
+// no journal entry that still runs after dispatched for its dispatch id returned 410
+// gone, with no read of its log, until StopWait has passed since the first 410. The
+// watches in between keep the time of the first 410. At that watch, the 410 reads and
+// uploads the log, deletes the machine and sends gone.
+func TestAStrayOfAnEndedDispatchIsCleanedUpAfterTheStopWait(t *testing.T) {
+	h := newHarness(t)
+	h.apiary.setDispatched(dispatchC, loop.ErrGone)
+	h.start()
+	h.machines.add("i-s", dispatchC, contracts.MachineRunning, epoch)
+	h.machines.takeCalls()
+	for range loop.StopWait / loop.WatchInterval {
+		h.tick()
+		equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s")})
+		equal(t, "the adapter's calls", h.machines.takeCalls(), nil)
+		equal(t, "the journal", h.entries(), nil)
+	}
+	h.tick()
+	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s"), "machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone"})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
+	equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{dispatchC, "boot\n", false}})
+	equal(t, "the journal", h.entries(), nil)
+	if err := h.stop(); err != nil {
+		t.Error(err)
+	}
+}
+
 // TestAStrayOfAnEndedDispatchIsCleanedUp cleans up a listed machine with no journal
-// entry when dispatched for its dispatch id returns 410 gone, 409 lease_expired or a
-// signed 403 forbidden, and sends gone.
+// entry when dispatched for its dispatch id returns 409 lease_expired or a signed 403
+// forbidden, and sends gone.
 func TestAStrayOfAnEndedDispatchIsCleanedUp(t *testing.T) {
 	for name, err := range map[string]error{
-		"410 gone":          fmt.Errorf("Qory Apiary returned 410 gone: %w", loop.ErrGone),
 		"409 lease_expired": fmt.Errorf("Qory Apiary returned 409 lease_expired: %w", loop.ErrLeaseExpired),
 		"signed 403":        fmt.Errorf("Qory Apiary returned 403 forbidden: %w", loop.ErrForbidden),
 	} {

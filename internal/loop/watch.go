@@ -365,8 +365,11 @@ func (l *loop) cleanUpLogged(ctx context.Context, e journal.Entry) {
 //   - On 204, the machine gets a dispatched entry with the lifetime
 //     [journal.MaxLifetime], because the claim's lifetime is not known, and its make
 //     counts from now. The watch then acts on it as on any dispatched entry.
-//   - On 410 gone, 409 lease_expired or a signed 403 forbidden, the dispatch ended or
-//     is not the pool's, and the machine does not stay.
+//   - On 410 gone, the dispatch ended. The machine stays until [StopWait] has passed
+//     since the first 410, as [loop.waitsForStop] counts, and then does not stay.
+//     Once it stops, it gets no dispatched and does not stay.
+//   - On 409 lease_expired or a signed 403 forbidden, the dispatch ended or is not
+//     the pool's, and the machine does not stay.
 //   - After any other failure, such as no answer, a server error or an answer with no
 //     valid signature, the machine stays and the next watch sends dispatched again,
 //     until the machine has run longer than [journal.MaxLifetime] and [LifetimeGrace]
@@ -383,6 +386,9 @@ func (l *loop) takeBack(ctx context.Context, m contracts.Machine) bool {
 	err := l.Apiary.Dispatched(ctx, m.DispatchID, m.ID, "")
 	switch {
 	case err == nil:
+	case errors.Is(err, ErrGone) && l.waitsForStop(m.ID):
+		l.Log.Info("the dispatch of the machine ended, and the machine stays until it stops", attrs...)
+		return true
 	case errors.Is(err, ErrGone), errors.Is(err, ErrLeaseExpired), errors.Is(err, ErrForbidden):
 		l.Log.Info("the dispatch of the machine ended or is not the pool's", append(attrs, errorAttr(err, nil))...)
 		return false
@@ -751,11 +757,12 @@ func (l *loop) hasLaterLog(machineID string) bool {
 	return l.emptyLogs[machineID] > 0 || l.failedLogs[machineID] > 0
 }
 
-// pruneLogCounts drops the counts of empty reads and failed uploads of each machine id
-// that neither has a journal entry nor is in acted, the machine ids that the stray loop
-// acted on in this watch: a stray that is deleting or no longer listed. It reads the
-// journal under l.mu, so a count that the claim path adds after its journal write is
-// kept. No code holds l.mu while it calls the journal.
+// pruneLogCounts drops the counts of empty reads and failed uploads, and the times of
+// [loop.waitsForStop], of each machine id that neither has a journal entry nor is in
+// acted, the machine ids that the stray loop acted on in this watch: a stray that is
+// deleting or no longer listed. It reads the journal under l.mu, so a count or time
+// that the claim path adds after its journal write is kept. No code holds l.mu while
+// it calls the journal.
 func (l *loop) pruneLogCounts(acted map[string]bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -765,6 +772,25 @@ func (l *loop) pruneLogCounts(acted map[string]bool) {
 	drop := func(id string, _ int) bool { return !acted[id] }
 	maps.DeleteFunc(l.emptyLogs, drop)
 	maps.DeleteFunc(l.failedLogs, drop)
+	maps.DeleteFunc(l.runEnds, func(id string, _ time.Time) bool { return !acted[id] })
+}
+
+// waitsForStop is whether the machine id, whose dispatch ended, stays for a later
+// watch, because it may still run the end of its run. It stays until [StopWait] has
+// passed since the first call for the machine id, which records the time. A stopped
+// machine gets no call: the watch cleans it up with no dispatched. A restart loses the
+// times, so the wait starts again, and a stopped machine or the lifetime still ends
+// it.
+func (l *loop) waitsForStop(machineID string) bool {
+	now := l.Clock.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	at, ok := l.runEnds[machineID]
+	if !ok {
+		at = now
+		l.runEnds[machineID] = now
+	}
+	return now.Sub(at) < StopWait
 }
 
 // countEmptyLog counts one more empty read of the machine id's log, and returns the

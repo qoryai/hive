@@ -1481,10 +1481,6 @@ func TestStartUnitFails(t *testing.T) {
 		{name: "a blocked address with a prefix length", setup: blocked("169.254.0.0/16\n"), want: fmt.Sprintf(notAddress, 1)},
 		{name: "a blank line in the blocked addresses", setup: blocked("169.254.169.254\n\nfd00:ec2::254\n"), want: fmt.Sprintf(notAddress, 2)},
 		{name: "17 blocked addresses", setup: blocked(seventeen.String()), want: "Keep at most 16 lines in {root}/run/qory-machine-start/blocked-addresses. The file has more."},
-		{
-			name: "a repeated blocked address", setup: blocked("169.254.169.254\nfd00:ec2::254\n169.254.169.254\n"),
-			want: "Remove line 3 from {root}/run/qory-machine-start/blocked-addresses. Line 1 has the same address.",
-		},
 		// The script removes the link, and the file it links to stays.
 		{
 			name: "the blocked addresses file is a link",

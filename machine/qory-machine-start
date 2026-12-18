@@ -49,9 +49,8 @@
 # the blocked addresses from /run/qory-machine-start/blocked-addresses, and deletes each
 # file after the read. A unit for the machine's vendor writes both files before this
 # script runs, by the rule in the header of qory-machine.service. blocked-addresses has
-# one IPv4 or IPv6 address per line, at most 16 lines, and no blank or repeated line: the
-# addresses of the vendor's instance metadata service. The script fails on any other
-# file.
+# one IPv4 or IPv6 address per line, at most 16 lines, and no blank line: the addresses
+# of the vendor's instance metadata service. The script fails on any other file.
 #
 # The start data, version 1, is one JSON object, with max_lifetime_minutes an integer
 # from 15 to 10080:
@@ -616,19 +615,15 @@ url) fail "Set gateway.url in the start data to https://<host> or https://<host>
 address) fail "Set gateway.address in the start data to an IPv4 or IPv6 address. The value is not an IP address." ;;
 esac
 
-# The blocked addresses: one IPv4 or IPv6 address per line, at most 16 lines, none blank
-# or repeated. mapfile reads at most one line more than the limit.
+# The blocked addresses: one IPv4 or IPv6 address per line, at most 16 lines, none blank.
+# mapfile reads at most one line more than the limit.
 check_hand_off "$blocked_file" "the blocked addresses" "Install the start-data unit and qory-machine-start from one hive revision."
 { mapfile -t -n 17 blocked <"$blocked_file"; } 2>/dev/null || fail "Check that root can read $blocked_file. Reading the file failed."
 rm -f -- "$blocked_file" 2>/dev/null || fail "Check that root can write $data_dir. Removing $blocked_file failed."
 ((${#blocked[@]} <= 16)) || fail "Keep at most 16 lines in $blocked_file. The file has more."
-declare -A blocked_line=()
 for i in "${!blocked[@]}"; do
 	is_ipv4 "${blocked[i]}" || is_ipv6 "${blocked[i]}" ||
 		fail "Fix line $((i + 1)) of $blocked_file. The line is not an IPv4 or IPv6 address."
-	[[ -z ${blocked_line[${blocked[i]}]:-} ]] ||
-		fail "Remove line $((i + 1)) from $blocked_file. Line ${blocked_line[${blocked[i]}]} has the same address."
-	blocked_line[${blocked[i]}]=$((i + 1))
 done
 step "read start data"
 stage "start data read"
@@ -769,8 +764,8 @@ if ((status != 0)); then
 	printf '%s\n' "Read the status lines of qory run above this line in the machine log for the cause. qory run exited with status $status." >&2
 fi
 
-# 9. The wait. The provisioner reads the console at its next watch after the run ends,
-# up to a minute later. The machine runs 90 seconds more, so the provisioner reads the
-# console and deletes the machine while it still runs.
+# 9. The wait. The machine runs 90 seconds more, then powers off. Once the dispatch has
+# ended, the provisioner waits until the machine stops, at most 3 minutes, and then
+# reads the console and deletes the machine.
 sleep 90
 exit "$status"
