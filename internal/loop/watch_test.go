@@ -523,10 +523,10 @@ func TestAReadErrorAfterAnEmptyLog(t *testing.T) {
 	}
 }
 
-// TestAFailedUploadIsTriedAgain fails the upload of a machine's log, with no answer or
-// with a 429. Each failed upload leaves the machine for the next watch, which reads and
-// uploads the log again. The upload number LogUploads fails too, and the machine is
-// deleted and gone sent.
+// TestAFailedUploadIsTriedAgain fails the upload of the log of a stopped machine, with
+// no answer or with a 429. Each failed upload leaves the machine for the next watch,
+// which reads and uploads the log again. The upload at watch LogUploads fails too, and
+// the machine is deleted and gone sent in that watch.
 func TestAFailedUploadIsTriedAgain(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -538,19 +538,18 @@ func TestAFailedUploadIsTriedAgain(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.apiary.logErr = c.err
-			h.apiary.setDispatched(dispatchA, loop.ErrGone)
+			h.setEntries(dispatched(dispatchA, "i-a"))
+			h.machines.add("i-a", dispatchA, contracts.MachineStopped, epoch)
 			h.start()
-			h.claim(newClaim(dispatchA))
 			h.machines.takeCalls()
-			for i := 1; i < loop.LogUploads; i++ {
-				equal(t, "the journal", h.entries(), []journal.Entry{typed(journal.Entry{DispatchID: dispatchA, Phase: journal.PhaseMade, MachineID: machineID(1), MaxLifetimeMinutes: lifetime})})
-				h.apiary.takeCalls()
+			for range loop.LogUploads - 1 {
 				h.tick()
-				if i < loop.LogUploads-1 {
-					equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + machineID(1)})
-				}
+				equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-a"})
+				equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchA + " false"})
+				equal(t, "the journal", h.entries(), []journal.Entry{dispatched(dispatchA, "i-a")})
 			}
-			equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + machineID(1), "delete " + machineID(1)})
+			h.tick()
+			equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-a", "delete i-a"})
 			equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchA + " false", "machine-end " + dispatchA + " gone"})
 			equal(t, "the machine logs", h.apiary.takeUploads(), slices.Repeat([]upload{{dispatchA, "boot\n", false}}, loop.LogUploads))
 			equal(t, "the journal", h.entries(), nil)
@@ -567,21 +566,23 @@ func TestAFailedUploadIsTriedAgain(t *testing.T) {
 	}
 }
 
-// TestAnUploadAfterAFailedOne uploads the log at the next watch after a failed upload,
-// and then deletes the machine.
+// TestAnUploadAfterAFailedOne uploads the log of a stopped machine at the next watch
+// after a failed upload, and then deletes the machine.
 func TestAnUploadAfterAFailedOne(t *testing.T) {
 	h := newHarness(t)
 	h.apiary.logErr = errors.New("no answer from Qory Apiary")
-	h.apiary.setDispatched(dispatchA, loop.ErrGone)
+	h.setEntries(dispatched(dispatchA, "i-a"))
+	h.machines.add("i-a", dispatchA, contracts.MachineStopped, epoch)
 	h.start()
-	h.claim(newClaim(dispatchA))
-	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"check", "make " + dispatchA + " " + pool, "log " + machineID(1)})
+	h.machines.takeCalls()
+	h.tick()
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-a"})
 	h.apiary.mu.Lock()
 	h.apiary.logErr = nil
 	h.apiary.mu.Unlock()
 	h.apiary.takeCalls()
 	h.tick()
-	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + machineID(1), "delete " + machineID(1)})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-a", "delete i-a"})
 	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchA + " false", "machine-end " + dispatchA + " gone"})
 	equal(t, "the machine logs", h.apiary.takeUploads(), slices.Repeat([]upload{{dispatchA, "boot\n", false}}, 2))
 	equal(t, "the journal", h.entries(), nil)

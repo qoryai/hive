@@ -206,8 +206,8 @@ func (l *loop) watchEntry(ctx context.Context, e journal.Entry, m contracts.Mach
 		l.Log.Info("the machine is deleting", attrs...)
 		l.cleanUpLogged(ctx, e)
 	case l.hasLaterLog(e.MachineID):
-		// An earlier cleanup read an empty log, or failed to upload it, and left the
-		// machine for this watch.
+		// An earlier cleanup read an empty log, or failed to upload the log, and left
+		// the machine for this watch.
 		l.cleanUp(ctx, e)
 	case !found && l.Clock.Now().Sub(l.madeAt(e.DispatchID)) > ListGrace:
 		l.Log.Info("the machine is still not listed 5 minutes after its make", attrs...)
@@ -249,7 +249,8 @@ func machinesByDispatchID(list []contracts.Machine) map[string]contracts.Machine
 }
 
 // cleanUp reads the log of the entry's machine, uploads it, deletes the machine and
-// sends machine-end. Each step runs after a failure of the step before it. When the
+// sends machine-end. The delete runs after a failed read of the log, and machine-end
+// after a failed delete. When the
 // delete returns gone, cleanUp sends gone as [loop.sendGone] does. When the delete
 // returns deleting or fails, the entry moves to the phase deleting, cleanUp sends that
 // state, and the next watch calls cleanUp again. After a failed write of the journal,
