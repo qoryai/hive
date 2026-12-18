@@ -593,12 +593,15 @@ The start unit runs the engine hook as root, with one word each time:
 
 1. `name`: the hook prints the name of the start step, 1 to 30 letters, digits and
    spaces. The Docker hook prints `start Docker`.
-2. `prepare`: the hook reads the engine proxy password, one line on stdin, and writes
+2. `unit`: the hook prints the engine's systemd unit: a letter or digit, then letters,
+   digits and `_.@:-`, ending in `.service`, at most 255 characters. The Docker hook
+   prints `docker.service`.
+3. `prepare`: the hook reads the engine proxy password, one line on stdin, and writes
    the engine's configuration. The Docker hook writes `/etc/docker/daemon.json` and
    `/etc/docker/certs.d`. On failure, the hook prints one line that starts with its fix.
-3. `start`: after the start unit sends READY to systemd, the hook starts the engine and
+4. `start`: after the start unit sends READY to systemd, the hook starts the engine and
    returns when the engine is up.
-4. `log`: only after a failed `start`, the hook prints the last 20 lines of the engine's
+5. `log`: only after a failed `start`, the hook prints the last 20 lines of the engine's
    log. The start unit prints them to the console with the password replaced by
    `[hidden]`, and without the lines that contain `qak_`, `qrk_` or `qecr_`.
 
@@ -679,8 +682,8 @@ in the folder that it links to.
 After the steps file, the start unit starts a background job, and `qory run` does not
 wait for it. The job waits up to 3 minutes for the boot to finish, with
 `systemctl is-system-running --wait`, then prints the output of
-`systemd-analyze critical-chain docker.service` to the console, with a time limit of 5
-seconds. When `timeout` or `systemd-analyze` is not on `PATH`, the boot does not finish
+`systemd-analyze critical-chain` with the engine hook's unit to the console, with a time
+limit of 5 seconds. When `timeout` or `systemd-analyze` is not on `PATH`, the boot does not finish
 in time, or a command fails, the job prints nothing.
 
 After `qory run` exits, the start unit waits 90 seconds before it powers the machine

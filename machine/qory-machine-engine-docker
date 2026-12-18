@@ -5,6 +5,7 @@
 # so docker.service starts after qory-machine.service sends READY. qory-machine-start
 # runs the hook as root, with one word:
 #   name     prints the name of the start step, start Docker.
+#   unit     prints the engine's systemd unit, docker.service.
 #   prepare  reads the engine proxy password, one line on stdin, and writes
 #            /etc/docker/daemon.json, mode 0600, and the folder /etc/docker/certs.d,
 #            owned by the user qory. The new daemon.json keeps every member of the
@@ -42,6 +43,9 @@ case ${1:-} in
 name)
 	printf '%s\n' "start Docker"
 	;;
+unit)
+	printf '%s\n' "docker.service"
+	;;
 prepare)
 	IFS= read -r password && [[ -n $password ]] ||
 		fail "Run this hook from qory-machine-start, which sends the engine proxy password on stdin. The hook read no password."
@@ -75,6 +79,6 @@ log)
 	journalctl -b -u docker.service -n 20 --no-pager -o cat 2>/dev/null
 	;;
 *)
-	fail "Run this hook with name, prepare, start or log. The first argument is another word."
+	fail "Run this hook with name, unit, prepare, start or log. The first argument is another word."
 	;;
 esac

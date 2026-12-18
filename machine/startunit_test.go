@@ -358,7 +358,7 @@ func startData(code, url, address string, lifetime int) string {
 }
 
 // stages are the stages that the script prints to stderr, in order.
-var stages = []string{"start data read", "firewall set", "Docker started", "run code written", "qory run started"}
+var stages = []string{"start data read", "firewall set", "engine started", "run code written", "qory run started"}
 
 // stageLine is a stage line: the script's name, the time in UTC and the stage.
 var stageLine = regexp.MustCompile(`^qory-machine-start: ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z) (.+)$`)
@@ -374,7 +374,8 @@ type result struct {
 	log, chain []string
 }
 
-// chainCommands are the commands of the background job that prints the critical chain.
+// chainCommands are the commands of the background job that prints the critical chain,
+// with the unit of the Docker hook.
 var chainCommands = []string{
 	"timeout 180 systemctl is-system-running --wait",
 	"systemctl is-system-running --wait",
@@ -383,10 +384,10 @@ var chainCommands = []string{
 }
 
 // splitLog returns the lines of the stub log b: those of the background job that
-// prints the critical chain, and the others.
+// prints the critical chain, with any engine's unit, and the others.
 func splitLog(b string) (log, chain []string) {
 	for _, line := range strings.Split(strings.TrimSuffix(b, "\n"), "\n") {
-		if slices.Contains(chainCommands, line) {
+		if slices.Contains(chainCommands, line) || strings.HasPrefix(line, "timeout 5 systemd-analyze ") || strings.HasPrefix(line, "systemd-analyze ") {
 			chain = append(chain, line)
 		} else {
 			log = append(log, line)
@@ -1235,7 +1236,7 @@ func TestStartUnitRunCodeLinesBoundedRead(t *testing.T) {
 
 // expectRefused runs the script with vars added and returns the result. It checks that
 // the script refuses with the line want and no other line, exits 1, prints no stage after
-// "Docker started", runs no qory, and prints none of the lines of the file, content.
+// "engine started", runs no qory, and prints none of the lines of the file, content.
 func (e *env) expectRefused(t *testing.T, sh, want, content string, vars ...string) result {
 	t.Helper()
 	r := e.run(t, sh, append([]string{"STUB_QORY_OUTPUT=1"}, vars...)...)
@@ -1548,7 +1549,7 @@ func TestStartUnitFails(t *testing.T) {
 		{name: "/etc/hosts not writable", stage: "firewall set", readOnly: "/etc/hosts", ran: "ip6tables -w -t raw -I OUTPUT -d fd00:ec2::254 -j DROP", want: "Check that root can write {root}/etc/hosts. Appending the gateway's line failed."},
 		{name: "/etc/docker not writable", stage: "firewall set", readOnly: "/etc/docker", ran: "chown qory {root}/etc/qory/engine-proxy.json", want: "Check that root can write {root}/etc/docker. Writing {root}/etc/docker/daemon.json failed."},
 		{name: "/etc/qory not writable", stage: "firewall set", readOnly: "/etc/qory", ran: "ip6tables -w -t raw -I OUTPUT -d fd00:ec2::254 -j DROP", want: "Check that root can write {root}/etc/qory. Writing {root}/etc/qory/engine-proxy.json failed."},
-		{name: "/run/qory-machine not writable", stage: "Docker started", readOnly: "/run/qory-machine", ran: "systemctl start docker.service", want: "Check that root can write {root}/run/qory-machine. Writing {root}/run/qory-machine/run-code failed."},
+		{name: "/run/qory-machine not writable", stage: "engine started", readOnly: "/run/qory-machine", ran: "systemctl start docker.service", want: "Check that root can write {root}/run/qory-machine. Writing {root}/run/qory-machine/run-code failed."},
 		{
 			name: "qory run fails", stage: "qory run started", vars: []string{"STUB_QORY_EXIT=3", "STUB_QORY_OUTPUT=1"}, status: 3, ran: "sleep 90",
 			stdout: "agent: a line of the agent's output\n",
@@ -1651,7 +1652,8 @@ func TestStartUnitFails(t *testing.T) {
 
 // fakeHook is an engine hook that logs each word it runs with to $STUB_LOG, and in
 // prepare the length of the password it reads on stdin. name prints $HOOK_NAME, or
-// start Test when it is unset, and exits with $HOOK_NAME_EXIT, or 0. With
+// start Test when it is unset, and exits with $HOOK_NAME_EXIT, or 0. unit prints
+// $HOOK_UNIT, or test.service when it is unset, and exits with $HOOK_UNIT_EXIT, or 0. With
 // $HOOK_PREPARE_FAIL set, prepare prints it to stderr and exits with 1. start exits
 // with $HOOK_START_EXIT, or 0. log prints $HOOK_LOG.
 const fakeHook = `
@@ -1660,6 +1662,10 @@ case $1 in
 name)
 	printf '%s\n' "${HOOK_NAME-start Test}"
 	exit "${HOOK_NAME_EXIT:-0}"
+	;;
+unit)
+	printf '%s\n' "${HOOK_UNIT-test.service}"
+	exit "${HOOK_UNIT_EXIT:-0}"
 	;;
 prepare)
 	IFS= read -r password || true
@@ -1690,10 +1696,11 @@ func hookLines(log []string) []string {
 	return lines
 }
 
-// TestStartUnitEngineHook checks how the script runs the engine hook: name, then
+// TestStartUnitEngineHook checks how the script runs the engine hook: name, unit, then
 // prepare with the password on stdin, READY, then start, and log only after a failed
 // start. The step of the engine has the hook's name, of 1 to 30 letters, digits and
-// spaces; any other name fails the start before prepare. A failed prepare prints the
+// spaces; any other name fails the start before prepare. The critical chain is that of
+// the hook's unit; a unit of another form fails the start before prepare. A failed prepare prints the
 // hook's line and no other. After a failed start, the lines of log reach stderr with
 // the password replaced and without the lines that look like a secret, before the
 // failure line.
@@ -1702,10 +1709,12 @@ func TestStartUnitEngineHook(t *testing.T) {
 	path := commands(t, sh)
 	const (
 		badName     = "Make {root}/usr/local/libexec/qory/qory-machine-engine name print 1 to 30 letters, digits and spaces. It failed or printed another name."
+		badUnit     = "Make {root}/usr/local/libexec/qory/qory-machine-engine unit print a letter or digit, then letters, digits and _.@:-, ending in .service. It failed or printed another unit."
 		startFailed = "Read the engine's log lines above this line in the machine log for the cause. {root}/usr/local/libexec/qory/qory-machine-engine start failed."
 		prepareLine = "Fix the engine's configuration. Writing it failed."
 	)
-	run := []string{"hook name", "hook prepare", "hook-password 43", "systemd-notify --ready", "hook start"}
+	run := []string{"hook name", "hook unit", "hook prepare", "hook-password 43", "systemd-notify --ready", "hook start"}
+	long := strings.Repeat("a", 247) + ".service"
 	cases := []struct {
 		name   string
 		vars   []string
@@ -1716,6 +1725,8 @@ func TestStartUnitEngineHook(t *testing.T) {
 		// step is the name of the engine's step in the steps file, or "" when the script
 		// stops before qory run.
 		step string
+		// unit is the unit of the critical chain, or "" for test.service.
+		unit string
 	}{
 		{name: "the default name", hook: run, step: "start Test"},
 		{name: "letters, digits and spaces", vars: []string{"HOOK_NAME=start Podman 5"}, hook: run, step: "start Podman 5"},
@@ -1727,7 +1738,17 @@ func TestStartUnitEngineHook(t *testing.T) {
 		{name: "a quote", vars: []string{`HOOK_NAME=start "Docker"`}, status: 1, want: badName, hook: run[:1]},
 		{name: "two lines", vars: []string{"HOOK_NAME=start\nDocker"}, status: 1, want: badName, hook: run[:1]},
 		{name: "name fails", vars: []string{"HOOK_NAME_EXIT=1"}, status: 1, want: badName, hook: run[:1]},
-		{name: "prepare fails", vars: []string{"HOOK_PREPARE_FAIL=" + prepareLine}, status: 1, want: prepareLine, hook: run[:3]},
+		{name: "a unit with _.@:-", vars: []string{"HOOK_UNIT=engine-2_a.b@c:d.service"}, hook: run, step: "start Test", unit: "engine-2_a.b@c:d.service"},
+		{name: "a unit of 255 characters", vars: []string{"HOOK_UNIT=" + long}, hook: run, step: "start Test", unit: long},
+		{name: "a unit of 256 characters", vars: []string{"HOOK_UNIT=a" + long}, status: 1, want: badUnit, hook: run[:2]},
+		{name: "an empty unit", vars: []string{"HOOK_UNIT="}, status: 1, want: badUnit, hook: run[:2]},
+		{name: "a unit without .service", vars: []string{"HOOK_UNIT=engine"}, status: 1, want: badUnit, hook: run[:2]},
+		{name: "a unit that starts with a dash", vars: []string{"HOOK_UNIT=--help.service"}, status: 1, want: badUnit, hook: run[:2]},
+		{name: "a unit with a space", vars: []string{"HOOK_UNIT=engine one.service"}, status: 1, want: badUnit, hook: run[:2]},
+		{name: "a unit with a slash", vars: []string{"HOOK_UNIT=../engine.service"}, status: 1, want: badUnit, hook: run[:2]},
+		{name: "a unit of two lines", vars: []string{"HOOK_UNIT=engine.service\nother.service"}, status: 1, want: badUnit, hook: run[:2]},
+		{name: "unit fails", vars: []string{"HOOK_UNIT_EXIT=1"}, status: 1, want: badUnit, hook: run[:2]},
+		{name: "prepare fails", vars: []string{"HOOK_PREPARE_FAIL=" + prepareLine}, status: 1, want: prepareLine, hook: run[:4]},
 		{
 			name: "start fails", status: 1, hook: append(slices.Clone(run), "hook log"),
 			vars: []string{"HOOK_START_EXIT=1", "HOOK_LOG=" + strings.Join([]string{
@@ -1762,9 +1783,19 @@ func TestStartUnitEngineHook(t *testing.T) {
 			}
 			if c.step == "" {
 				equalStages(t, r.stages, stages[:2])
+				if len(r.chain) != 0 {
+					t.Errorf("the job ran after a failure:\n%s", strings.Join(r.chain, "\n"))
+				}
 				return
 			}
 			equalStages(t, r.stages, stages)
+			unit := c.unit
+			if unit == "" {
+				unit = "test.service"
+			}
+			if want := "timeout 5 systemd-analyze critical-chain --no-pager " + unit; !slices.Contains(r.chain, want) {
+				t.Errorf("the job ran\n%s\nwant %s", strings.Join(r.chain, "\n"), want)
+			}
 			var names []string
 			for _, rec := range steps(t, e.root) {
 				names = append(names, rec.name)
@@ -1869,6 +1900,7 @@ func TestEngineHookDocker(t *testing.T) {
 		log []string
 	}{
 		{name: "name", word: "name", stdout: "start Docker\n"},
+		{name: "unit", word: "unit", stdout: "docker.service\n"},
 		{name: "prepare", word: "prepare", stdin: password + "\n", log: []string{"chown -R qory {root}/etc/docker/certs.d"}},
 		{name: "prepare, daemon.json not an object", word: "prepare", stdin: password + "\n", daemonJSON: `["not an object"]`, status: 1, stderr: notObject},
 		{name: "prepare, /etc/docker not writable", word: "prepare", stdin: password + "\n", readOnly: "/etc/docker", status: 1, stderr: "Check that root can write {root}/etc/docker. Writing {root}/etc/docker/daemon.json failed."},
@@ -1876,7 +1908,7 @@ func TestEngineHookDocker(t *testing.T) {
 		{name: "start", word: "start", log: []string{"systemctl start docker.service"}},
 		{name: "start fails", word: "start", vars: []string{"STUB_FAIL_DOCKER=1"}, status: 1, log: []string{"systemctl start docker.service"}},
 		{name: "log", word: "log", vars: []string{"STUB_JOURNAL=a line of the journal"}, stdout: "a line of the journal\n", log: []string{"journalctl -b -u docker.service -n 20 --no-pager -o cat"}},
-		{name: "another word", word: "stop", status: 1, stderr: "Run this hook with name, prepare, start or log. The first argument is another word."},
+		{name: "another word", word: "stop", status: 1, stderr: "Run this hook with name, unit, prepare, start or log. The first argument is another word."},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -2349,6 +2381,11 @@ func TestStartUnitFiles(t *testing.T) {
 		if strings.HasPrefix(line, "RequiredBy=") || strings.HasPrefix(line, "Requires=") || strings.HasPrefix(line, "SuccessAction=") {
 			t.Errorf("qory-machine-data-aws-ec2.service has the line %s", line)
 		}
+	}
+
+	// Everything about Docker is in the Docker hook and its drop-in.
+	if strings.Contains(strings.ToLower(read(t, "qory-machine-start")), "docker") {
+		t.Errorf("qory-machine-start contains docker")
 	}
 
 	// The start script drops the packets to the addresses that the start-data unit writes,
