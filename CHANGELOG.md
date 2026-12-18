@@ -114,6 +114,23 @@ The changes to Hive that no release contains yet, in the shape of
 
 ### Changed
 
+- The start script, `qory-machine-start`, no longer sets up or starts Docker. It runs
+  the engine hook, `/usr/local/libexec/qory/qory-machine-engine`, with `name`, then
+  `prepare` with the engine proxy password on stdin, then `start`, and `log` after a
+  failed `start`. Hive ships the hook for Docker, `qory-machine-engine-docker`, which
+  writes `/etc/docker/daemon.json` and `/etc/docker/certs.d` and starts
+  `docker.service`, and its drop-in, `qory-machine-engine-docker.conf`, which has
+  `Before=docker.service`. `qory-machine.service` no longer has that line. The step
+  keeps the name `start Docker`. The script runs the hook only when the hook is a
+  regular file, and the hook and each folder above it are owned by root, are not
+  links, and no group or other user can write them; otherwise the machine powers off.
+  When the engine fails to start, the failure line is "Read the engine's log lines
+  above this line in the machine log for the cause.
+  /usr/local/libexec/qory/qory-machine-engine start failed." Deploy: a machine image
+  needs the engine hook, its drop-in and the start script from one hive revision.
+  Install `qory-machine-engine-docker` as `/usr/local/libexec/qory/qory-machine-engine`,
+  mode 0755, and `qory-machine-engine-docker.conf` as
+  `/etc/systemd/system/qory-machine.service.d/engine.conf`, mode 0644.
 - The start script, `qory-machine-start`, no longer has the EC2 metadata addresses. It
   drops every packet to the addresses in `/run/qory-machine-start/blocked-addresses`,
   which the vendor's start-data unit writes beside `start-data`: one IPv4 or IPv6

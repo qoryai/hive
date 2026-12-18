@@ -1,15 +1,30 @@
 #!/bin/bash
 # qory-machine-start: the start unit's script, run as root by qory-machine.service at
 # boot, once on each machine that the provisioner makes. It reads the start data, drops
-# every packet to the blocked addresses, sets up the engine proxy, starts
-# docker.service, runs qory run as the user qory in the folder
+# every packet to the blocked addresses, sets up the engine proxy, starts the container
+# engine through the engine hook, runs qory run as the user qory in the folder
 # /var/lib/qory-machine/work, and powers the machine off 90 seconds after qory run exits,
 # when any step fails, or when the machine's lifetime ends.
 #
 # The machine image must contain bash 5, jq, iptables, ip6tables, runuser (from
 # util-linux), systemd (shutdown, systemctl and systemd-notify), and the coreutils
 # base64, chmod, chown, head, ls, mkdir, mktemp, mv, rm, sleep and tr. It must have the
-# user qory.
+# user qory, and the engine hook.
+#
+# The engine hook is the executable /usr/local/libexec/qory/qory-machine-engine. It does
+# everything that depends on the container engine; hive ships qory-machine-engine-docker
+# for Docker. The script runs the hook only when it is a regular file, and the file and
+# each folder above it are owned by root, are not links, and no group or other user can
+# write them. Otherwise the script fails. It runs the hook as root, with one word:
+#   name     the hook prints the name of the start step, 1 to 30 letters, digits and
+#            spaces; the Docker hook prints start Docker
+#   prepare  the hook reads the engine proxy password, one line on stdin, and writes the
+#            engine's configuration; on failure, it prints one line to stderr that starts
+#            with its fix
+#   start    after READY, the hook starts the engine and returns when it is up
+#   log      after a failed start only, the hook prints the last 20 lines of the engine's
+#            log
+# The hook prints nothing that contains the password.
 #
 # The machine image may contain the file /etc/qory/run-code-lines: the lines that qory run
 # reads after the run code in its run code file. They set where the machine gets the
@@ -44,15 +59,15 @@
 #
 # The run code, the engine proxy password and the start data stay in shell variables and
 # pipes. The run code and the password reach no output, no command argument, and no file
-# except /run/qory-machine-start/start-data, /run/qory-machine/run-code,
-# /etc/docker/daemon.json and /etc/qory/engine-proxy.json. Of the start data, only the
-# gateway URL, the address and the lifetime leave the script: the URL in the arguments
-# of qory run, the URL's host and the address in /etc/hosts, and the lifetime in the
-# arguments of shutdown. Each failure prints one line to stderr; the line starts with
-# its fix and contains no secret. When docker.service fails to start, the last 20 lines
-# of its journal from this boot go to stderr before that line, each with the password
-# replaced by [hidden], and without the lines that contain qak_, qrk_ or qecr_ in any
-# case.
+# except /run/qory-machine-start/start-data, /run/qory-machine/run-code and
+# /etc/qory/engine-proxy.json. The password also reaches the engine hook's stdin. Of the
+# start data, only the gateway URL, the address and the lifetime leave the script: the
+# URL in the arguments of qory run, the URL's host and the address in /etc/hosts, and
+# the lifetime in the arguments of shutdown. Each failure prints one line to stderr; the
+# line starts with its fix and contains no secret. A failed prepare prints the hook's
+# line instead. When the engine fails to start, the lines of the hook's log go to stderr
+# before the failure line, each with the password replaced by [hidden], and without the
+# lines that contain qak_, qrk_ or qecr_ in any case.
 #
 # At each stage, the script prints one line to stderr:
 # "qory-machine-start: <UTC time> <stage>". It prints start data read, firewall set,
@@ -75,7 +90,8 @@
 # Each line is one JSON object, in the order the steps ran, with the step's name and its
 # start and end in UTC to the millisecond:
 #   {"name":"start Docker","started":"2026-11-06T00:31:44.120Z","ended":"2026-11-06T00:31:58.904Z"}
-# The steps are boot, read start data, set firewall, start Docker and write run code.
+# The steps are boot, read start data, set firewall, the engine hook's step and write
+# run code. The Docker hook's step is start Docker.
 # boot runs from the kernel's start to the script's start. Each other step runs from the
 # end of the step before it, or from the script's start when there is no boot line, to
 # its stage line. The script reads /proc/uptime at the start of the script and at the
@@ -83,7 +99,7 @@
 # clock just before the write, so a change of the clock during the start does not
 # reorder the steps. When one of these reads fails or has no number, the script uses
 # the clock at each step's end instead, and the file has no boot line. The names come
-# from this fixed list, and the file contains no value of the start data.
+# from this list, and the file contains no value of the start data.
 #
 # The script first removes any steps.jsonl, then writes a temporary file in the same
 # folder and renames it to steps.jsonl. It writes only when /var/lib/qory-machine is a
@@ -116,9 +132,8 @@ blocked_file=$data_dir/blocked-addresses
 home=$root/home/qory
 urandom=$root/dev/urandom
 hosts=$root/etc/hosts
-docker_dir=$root/etc/docker
-daemon_json=$docker_dir/daemon.json
-certs_dir=$docker_dir/certs.d
+hook_dir=$root/usr/local/libexec/qory
+hook=$hook_dir/qory-machine-engine
 qory_dir=$root/etc/qory
 engine_proxy_json=$qory_dir/engine-proxy.json
 run_code_lines_file=$qory_dir/run-code-lines
@@ -202,7 +217,8 @@ stage() {
 	printf '%s\n' "qory-machine-start: $time $1" >&2 2>/dev/null || true
 }
 
-# step ends the step $1, a fixed name, at this moment.
+# step ends the step $1 at this moment. $1 is a fixed name, or the engine hook's name of
+# letters, digits and spaces.
 step() {
 	step_names+=("$1")
 	mark
@@ -215,8 +231,8 @@ utc() {
 }
 
 # step_line sets REPLY to the line of the step $1 from $2 to $3, in microseconds since
-# 1970. The name is from the fixed list, and the times contain only digits and -:.TZ, so
-# no character needs escaping.
+# 1970. The name has only letters, digits and spaces, and the times only digits and
+# -:.TZ, so no character needs escaping.
 step_line() {
 	local started
 	utc "$2"
@@ -301,12 +317,11 @@ write_steps() {
 	return 1
 }
 
-# docker_log prints the last 20 lines of docker.service's journal from this boot to
-# stderr. It replaces each occurrence of the engine proxy password with [hidden], as a
-# literal text, and leaves out each line that contains qak_, qrk_ or qecr_ in any case,
-# which looks like an access key secret, a run key or a run code. Its failures are
-# ignored, and the tool check at the start leaves out journalctl.
-docker_log() {
+# engine_log prints the lines of the engine hook's log to stderr. It replaces each
+# occurrence of the engine proxy password with [hidden], as a literal text, and leaves
+# out each line that contains qak_, qrk_ or qecr_ in any case, which looks like an access
+# key secret, a run key or a run code. Its failures are ignored.
+engine_log() {
 	local line lower
 	while IFS= read -r line || [[ -n $line ]]; do
 		lower=${line,,}
@@ -314,7 +329,7 @@ docker_log() {
 			continue
 		fi
 		printf '%s\n' "${line//"$password"/[hidden]}" >&2 2>/dev/null || true
-	done < <(journalctl -b -u docker.service -n 20 --no-pager -o cat 2>/dev/null || true)
+	done < <("$hook" log </dev/null 2>/dev/null || true)
 }
 
 for tool in base64 chmod chown head ip6tables iptables jq ls mkdir mktemp mv rm runuser shutdown sleep systemctl systemd-notify tr; do
@@ -491,6 +506,24 @@ check_hand_off() {
 	fi
 }
 
+# check_hook fails unless the engine hook is a regular file, and the hook and each folder
+# above it are not links, are owned by root, and no group or other user can write them.
+# The path is fixed, so the folders are a fixed list. ls prints the mode first, such as
+# -rwxr-xr-x: character 5 is the group's write permission, and character 8 that of
+# other users. Under qory-machine.service the script runs as root, so -O is true for a
+# path that root owns.
+check_hook() {
+	local path mode
+	[[ ! -L $hook && -f $hook ]] ||
+		fail "Install the engine hook at $hook as a regular file. The path is missing, a symbolic link or not a regular file."
+	for path in "${root:-/}" "$root/usr" "$root/usr/local" "$root/usr/local/libexec" "$hook_dir" "$hook"; do
+		mode=$(ls -ld -- "$path" 2>/dev/null) || mode=
+		if [[ -L $path || ! -O $path || ${mode:5:1} != - || ${mode:8:1} != - ]]; then
+			fail "Make $path not a link, owned by root and writable by no group or other user. The engine hook runs only then."
+		fi
+	done
+}
+
 # 1. Read the start data and the blocked addresses, once. A missing folder gets the line
 # of a missing file.
 if [[ -e $data_dir || -L $data_dir ]]; then
@@ -603,9 +636,9 @@ stage "start data read"
 # 2. Drop every packet whose destination is a blocked address when it reaches the raw
 # table, before any nat rule: the OUTPUT rules match the packets that this machine's
 # processes send, and the PREROUTING rules match the packets that arrive on its
-# interfaces, such as those of containers on a Docker bridge. The raw table runs before
-# the nat and filter tables that Docker writes, and these rules go in before
-# docker.service starts.
+# interfaces, such as those of containers on an engine's bridge. The raw table runs
+# before the nat and filter tables that an engine writes, and these rules go in before
+# the engine starts.
 for chain in PREROUTING OUTPUT; do
 	for blocked_address in "${blocked[@]}"; do
 		tables=ip6tables
@@ -627,33 +660,18 @@ printf '%s %s\n' "$address" "$url_host" 2>/dev/null >>"$hosts" ||
 shutdown -P "+$lifetime" >/dev/null 2>&1 ||
 	fail "Check that shutdown -P can schedule a power-off on this machine image. Scheduling the power-off in $lifetime minutes failed."
 
-# 4. The engine proxy: the Docker daemon pulls through 127.0.0.1:3129 with a password of
-# 32 random bytes, and qory reads the same address and password from engine-proxy.json.
+# 4. The engine hook, then the engine proxy: the engine pulls through 127.0.0.1:3129 with
+# a password of 32 random bytes, and qory reads the same address and password from
+# engine-proxy.json. The hook reads the password on stdin and writes the engine's
+# configuration; on failure, it prints its line, so the script adds none.
+check_hook
+name_form='^[A-Za-z0-9 ]{1,30}$'
+engine_step=$("$hook" name </dev/null) && [[ $engine_step =~ $name_form ]] ||
+	fail "Make $hook name print 1 to 30 letters, digits and spaces. It failed or printed another name."
+
 password=$(head -c 32 "$urandom" 2>/dev/null | base64 2>/dev/null | tr -d '\n=' | tr '+/' '-_') ||
 	fail "Check that root can read $urandom. Making the engine proxy password failed."
 [[ ${#password} -eq 43 ]] || fail "Check that root can read $urandom. Making the engine proxy password failed."
-
-mkdir -p -m 0755 "$docker_dir" 2>/dev/null || fail "Check that root can write $docker_dir. Making the folder failed."
-# The new daemon.json keeps every member of the image's daemon.json and replaces
-# proxies. The password and the old content reach jq on stdin, in that order.
-daemon_base=
-if [[ -e $daemon_json ]]; then
-	{ daemon_base=$(<"$daemon_json"); } 2>/dev/null || fail "Check that root can read $daemon_json. Reading it failed."
-fi
-rm -f -- "$daemon_json" 2>/dev/null || fail "Check that root can write $docker_dir. Removing the old $daemon_json failed."
-: 2>/dev/null >"$daemon_json" || fail "Check that root can write $docker_dir. Writing $daemon_json failed."
-{ printf '%s\n' "$password"; printf '%s' "$daemon_base"; } | jq -nR '
-	input as $password |
-	([inputs] | join("\n")) as $base |
-	(if ($base | test("\\A\\s*\\z")) then {} else ($base | fromjson) end) |
-	if type != "object" then error("not an object") else . end |
-	.proxies = {
-		"http-proxy": ("http://qory:" + $password + "@127.0.0.1:3129"),
-		"https-proxy": ("http://qory:" + $password + "@127.0.0.1:3129"),
-		"no-proxy": "localhost,127.0.0.1"
-	}' 2>/dev/null >"$daemon_json" ||
-	fail "Make $daemon_json in the machine image one JSON object, or remove it. Writing the engine proxy into it failed."
-chmod 0600 "$daemon_json" 2>/dev/null || fail "Check that root can write $docker_dir. Setting $daemon_json to mode 0600 failed."
 
 mkdir -p -m 0755 "$qory_dir" 2>/dev/null || fail "Check that root can write $qory_dir. Making the folder failed."
 rm -f -- "$engine_proxy_json" 2>/dev/null || fail "Check that root can write $qory_dir. Removing the old $engine_proxy_json failed."
@@ -662,21 +680,20 @@ printf '{"version": 1, "address": "127.0.0.1:3129", "password": "%s"}\n' "$passw
 chown qory "$engine_proxy_json" 2>/dev/null || fail "Add the user qory to the machine image. Giving $engine_proxy_json to qory failed."
 chmod 0400 "$engine_proxy_json" 2>/dev/null || fail "Check that root can write $qory_dir. Setting $engine_proxy_json to mode 0400 failed."
 
-mkdir -p -m 0755 "$certs_dir" 2>/dev/null || fail "Check that root can write $docker_dir. Making $certs_dir failed."
-chown -R qory "$certs_dir" 2>/dev/null || fail "Add the user qory to the machine image. Giving $certs_dir to qory failed."
+printf '%s\n' "$password" | "$hook" prepare || exit 1
 
-# docker.service waits for this unit (Before=docker.service in qory-machine.service), so
-# the Docker daemon reads the engine proxy from daemon.json when it first starts and
-# needs no restart. READY ends that wait (Type=notify, NotifyAccess=all), and
-# systemctl start then waits until docker.service is up, before qory runs.
+# The engine waits for this unit by the hook's drop-in, such as Before=docker.service for
+# Docker, so the engine reads its configuration when it first starts and needs no
+# restart. READY ends that wait (Type=notify, NotifyAccess=all), and the hook's start
+# then waits until the engine is up, before qory runs.
 systemd-notify --ready 2>/dev/null || fail "Run this script from qory-machine.service, which has Type=notify. Sending READY to systemd failed."
-if ! systemctl start docker.service 2>/dev/null; then
-	docker_log
-	fail "Read the lines of docker.service above this line in the machine log for the cause. Starting docker.service failed."
+if ! "$hook" start </dev/null; then
+	engine_log
+	fail "Read the engine's log lines above this line in the machine log for the cause. $hook start failed."
 fi
-# The password stays until here, so docker_log can replace it.
+# The password stays until here, so engine_log can replace it.
 unset password
-step "start Docker"
+step "$engine_step"
 stage "Docker started"
 # qory and its children inherit no NOTIFY_SOCKET.
 unset NOTIFY_SOCKET

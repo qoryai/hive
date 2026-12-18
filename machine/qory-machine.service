@@ -1,12 +1,16 @@
 # The start unit of a machine that the provisioner makes. It runs
 # /usr/local/libexec/qory/qory-machine-start as root at boot, once. The script sets up the
-# Docker daemon's engine proxy before docker.service starts, runs qory run as the user
-# qory, and powers the machine off 90 seconds after qory run exits, when any step fails,
-# or when the machine's lifetime ends.
+# engine proxy through the engine hook before the engine starts, runs qory run as the
+# user qory, and powers the machine off 90 seconds after qory run exits, when any step
+# fails, or when the machine's lifetime ends.
 #
 # Install it as /etc/systemd/system/qory-machine.service, mode 0644, and enable it.
 # Install and enable the start-data unit for the image's vendor as well: on EC2,
-# qory-machine-data-aws-ec2.service and its script qory-machine-data-aws-ec2.
+# qory-machine-data-aws-ec2.service and its script qory-machine-data-aws-ec2. Install
+# the engine hook and its drop-in, which orders the engine after this unit's READY: for
+# Docker, qory-machine-engine-docker as /usr/local/libexec/qory/qory-machine-engine and
+# qory-machine-engine-docker.conf as
+# /etc/systemd/system/qory-machine.service.d/engine.conf.
 #
 # The start data reaches the script in the file /run/qory-machine-start/start-data, and
 # the blocked addresses in the file /run/qory-machine-start/blocked-addresses. A unit for
@@ -21,7 +25,7 @@
 # blocked-addresses has one IPv4 or IPv6 address per line, at most 16 lines, and no blank
 # or repeated line. It lists the addresses of the vendor's instance metadata service; on
 # EC2, 169.254.169.254 and fd00:ec2::254. The script drops every packet to each address
-# before docker.service starts. A machine image needs this unit's script and the vendor's
+# before the engine starts. A machine image needs this unit's script and the vendor's
 # start-data unit from the same hive revision.
 # The script fails when the folder path is a link, is not a folder, or is a folder that
 # another user owns. For each file, it fails on a symbolic link, on a file that is not a
@@ -35,9 +39,6 @@
 Description=Run qory on this machine, then power it off
 Wants=network-online.target
 After=network-online.target
-# docker.service starts after this unit sends READY, so the Docker daemon reads the
-# engine proxy from /etc/docker/daemon.json when it first starts.
-Before=docker.service
 # The machine powers off also when the script is killed and its EXIT trap does not run.
 SuccessAction=poweroff
 FailureAction=poweroff

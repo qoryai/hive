@@ -562,23 +562,54 @@ characters, and writes the digest in the run's summary.
 ## The machine image
 
 Each machine that the provisioner makes boots from a machine image. The image needs two
-systemd units. Their files are in `machine/` in this repository, and in
-`/usr/share/qory-provisioner/machine/` in the provisioner image.
+systemd units and the engine hook for its container engine. Their files are in
+`machine/` in this repository, and in `/usr/share/qory-provisioner/machine/` in the
+provisioner image.
 
 1. Install the start unit, which runs qory and powers the machine off:
    - `qory-machine.service` as `/etc/systemd/system/qory-machine.service`, mode 0644;
    - `qory-machine-start` as `/usr/local/libexec/qory/qory-machine-start`, mode 0755.
-2. Install the start-data unit for the image's vendor. On EC2, it reads the start data
+2. Install the engine hook, which sets up and starts the container engine, and its
+   drop-in, which starts the engine after the start unit has written the engine's
+   configuration. For Docker:
+   - `qory-machine-engine-docker` as `/usr/local/libexec/qory/qory-machine-engine`,
+     mode 0755;
+   - `qory-machine-engine-docker.conf` as
+     `/etc/systemd/system/qory-machine.service.d/engine.conf`, mode 0644.
+3. Install the start-data unit for the image's vendor. On EC2, it reads the start data
    from the user data:
    - `qory-machine-data-aws-ec2.service` as
      `/etc/systemd/system/qory-machine-data-aws-ec2.service`, mode 0644;
    - `qory-machine-data-aws-ec2` as `/usr/local/libexec/qory/qory-machine-data-aws-ec2`,
      mode 0755.
-3. Enable both units:
+4. Enable both units:
 
    ```
    systemctl enable qory-machine.service qory-machine-data-aws-ec2.service
    ```
+
+The start unit runs the engine hook as root, with one word each time:
+
+1. `name`: the hook prints the name of the start step, 1 to 30 letters, digits and
+   spaces. The Docker hook prints `start Docker`.
+2. `prepare`: the hook reads the engine proxy password, one line on stdin, and writes
+   the engine's configuration. The Docker hook writes `/etc/docker/daemon.json` and
+   `/etc/docker/certs.d`. On failure, the hook prints one line that starts with its fix.
+3. `start`: after the start unit sends READY to systemd, the hook starts the engine and
+   returns when the engine is up.
+4. `log`: only after a failed `start`, the hook prints the last 20 lines of the engine's
+   log. The start unit prints them to the console with the password replaced by
+   `[hidden]`, and without the lines that contain `qak_`, `qrk_` or `qecr_`.
+
+The hook prints nothing that contains the password. The start unit runs the hook only
+when the hook is a regular file, and the hook and each folder above it (`/`, `/usr`,
+`/usr/local`, `/usr/local/libexec` and `/usr/local/libexec/qory`) are owned by root, are
+not links, and no group or other user can write them. Otherwise the machine powers off.
+For a `/usr/local` that a group can write, the console shows "Make /usr/local not a
+link, owned by root and writable by no group or other user. The engine hook runs only
+then." For a missing hook, it shows "Install the engine hook at
+/usr/local/libexec/qory/qory-machine-engine as a regular file. The path is missing, a
+symbolic link or not a regular file."
 
 The start unit reads the start data from `/run/qory-machine-start/start-data`, and the
 blocked addresses from `/run/qory-machine-start/blocked-addresses`. A start-data unit, a
@@ -600,7 +631,7 @@ service. The start-data unit for EC2 writes these two lines:
 fd00:ec2::254
 ```
 
-Before Docker starts, the start unit drops every packet to each address, with
+Before the engine starts, the start unit drops every packet to each address, with
 `iptables` for an IPv4 address and `ip6tables` for an IPv6 address, in the `raw`
 table's `PREROUTING` and `OUTPUT` chains. Install the start unit and the start-data
 unit from the same hive revision: a start unit of this revision powers off a machine
@@ -627,8 +658,9 @@ steps ran, with times in UTC to the millisecond:
 {"name":"start Docker","started":"2026-11-06T00:31:44.120Z","ended":"2026-11-06T00:31:58.904Z"}
 ```
 
-The steps are `boot`, `read start data`, `set firewall`, `start Docker` and
-`write run code`. `boot` runs from the kernel's start to the start of the script. Each
+The steps are `boot`, `read start data`, `set firewall`, the engine hook's step and
+`write run code`. The engine hook gives its step's name: `start Docker` for the Docker
+hook. `boot` runs from the kernel's start to the start of the script. Each
 other step runs from the end of the step before it, or from the start of the script
 when there is no boot line, to its stage line. The times come from `/proc/uptime`, so a
 change of the clock during the start does not reorder the steps. When `/proc/uptime`

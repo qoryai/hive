@@ -55,15 +55,19 @@ FROM gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55
 COPY --from=build /out/qory-provisioner /qory-provisioner
 COPY --from=build /out/qory-machines-aws-ec2 /usr/local/bin/qory-machines-aws-ec2
 
-# The start unit of each machine that the provisioner makes, and the start-data unit for
-# EC2. The provisioner does not run these files. A machine image installs the start unit
-# as /etc/systemd/system/qory-machine.service and
-# /usr/local/libexec/qory/qory-machine-start. A machine image for EC2 also installs
-# /etc/systemd/system/qory-machine-data-aws-ec2.service and
+# The start unit of each machine that the provisioner makes, the engine hook for Docker
+# and the start-data unit for EC2. The provisioner does not run these files. A machine
+# image installs the start unit as /etc/systemd/system/qory-machine.service and
+# /usr/local/libexec/qory/qory-machine-start. A machine image with Docker installs the
+# hook as /usr/local/libexec/qory/qory-machine-engine and its drop-in as
+# /etc/systemd/system/qory-machine.service.d/engine.conf. A machine image for EC2 also
+# installs /etc/systemd/system/qory-machine-data-aws-ec2.service and
 # /usr/local/libexec/qory/qory-machine-data-aws-ec2. The machine image enables both
 # units.
 COPY --chmod=0644 machine/qory-machine.service /usr/share/qory-provisioner/machine/qory-machine.service
 COPY --chmod=0755 machine/qory-machine-start /usr/share/qory-provisioner/machine/qory-machine-start
+COPY --chmod=0755 machine/qory-machine-engine-docker /usr/share/qory-provisioner/machine/qory-machine-engine-docker
+COPY --chmod=0644 machine/qory-machine-engine-docker.conf /usr/share/qory-provisioner/machine/qory-machine-engine-docker.conf
 COPY --chmod=0644 machine/qory-machine-data-aws-ec2.service /usr/share/qory-provisioner/machine/qory-machine-data-aws-ec2.service
 COPY --chmod=0755 machine/qory-machine-data-aws-ec2 /usr/share/qory-provisioner/machine/qory-machine-data-aws-ec2
 
