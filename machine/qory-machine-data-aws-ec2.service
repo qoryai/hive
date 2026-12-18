@@ -1,8 +1,9 @@
 # The start-data unit of a machine on EC2 that the provisioner makes. It runs
 # /usr/local/libexec/qory/qory-machine-data-aws-ec2 as root at boot, once, before
 # qory-machine.service. The script reads the EC2 user data, which is the start data,
-# and writes it to /run/qory-machine-start/start-data by the rule in the header of
-# qory-machine.service.
+# and writes it to /run/qory-machine-start/start-data, and the addresses of the instance
+# metadata service to /run/qory-machine-start/blocked-addresses, by the rule in the
+# header of qory-machine.service.
 #
 # Install it as /etc/systemd/system/qory-machine-data-aws-ec2.service, mode 0644, and
 # enable it, in a machine image for EC2.

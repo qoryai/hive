@@ -35,6 +35,10 @@ const (
 	gatewayAddress = "10.0.1.5"
 	// handOff is the start data file under the root folder.
 	handOff = "/run/qory-machine-start/start-data"
+	// blockedFile is the blocked addresses file under the root folder, and ec2Blocked its
+	// content from the start-data unit for EC2.
+	blockedFile = "/run/qory-machine-start/blocked-addresses"
+	ec2Blocked  = "169.254.169.254\nfd00:ec2::254\n"
 	// uptime is the content of /proc/uptime under the root folder: the kernel started
 	// 12.34 seconds before the script.
 	uptime = "12.34 45.67\n"
@@ -61,9 +65,9 @@ var tools = []string{"base64", "chmod", "head", "jq", "ln", "ls", "mkdir", "mkte
 // token PUT and the file $STUB_USERDATA for the user data, and logs the header line it
 // reads on stdin. With $STUB_TERM set, the curl stub of the user data sends SIGTERM to
 // the script. The runuser stub logs HOME, NOTIFY_SOCKET, QORY_STATUS_FD, the working
-// directory, whether the start data file exists and whether the steps file exists, and
-// links the run code file to $STUB_KEEP, so the test can read it after the script
-// removes it. With $STUB_QORY_OUTPUT set, it writes one line to the descriptor in
+// directory, whether the start data file, the blocked addresses file and the steps file
+// exist, and links the run code file to $STUB_KEEP, so the test can read it after the
+// script removes it. With $STUB_QORY_OUTPUT set, it writes one line to the descriptor in
 // QORY_STATUS_FD and one line to stderr, as qory run does. With $STUB_TERM set, it
 // sends SIGTERM to the script. The journalctl stub prints $STUB_JOURNAL. The timeout
 // stub runs its command without a time limit. For the wait of systemctl
@@ -143,6 +147,11 @@ runuser)
 		printf 'runuser-start-data present\n' >>"$STUB_LOG"
 	else
 		printf 'runuser-start-data absent\n' >>"$STUB_LOG"
+	fi
+	if [[ -e $QORY_MACHINE_ROOT/run/qory-machine-start/blocked-addresses ]]; then
+		printf 'runuser-blocked-addresses present\n' >>"$STUB_LOG"
+	else
+		printf 'runuser-blocked-addresses absent\n' >>"$STUB_LOG"
 	fi
 	if [[ -f $QORY_MACHINE_ROOT/var/lib/qory-machine/steps.jsonl ]]; then
 		printf 'runuser-steps present\n' >>"$STUB_LOG"
@@ -242,7 +251,8 @@ type env struct {
 }
 
 // newEnv makes a root folder with /home/qory, /etc/hosts, /dev/urandom, /proc/uptime
-// and /var/lib, and the start data file with valid start data, mode 0600, in a folder of mode 0700.
+// and /var/lib, and the start data file with valid start data and the blocked addresses
+// file with ec2Blocked, each mode 0600, in a folder of mode 0700.
 // It also makes a user data file for the curl stub, with valid start data.
 func newEnv(t *testing.T, path string) *env {
 	t.Helper()
@@ -267,6 +277,7 @@ func newEnv(t *testing.T, path string) *env {
 	write(t, e.root+"/dev/urandom", string(randomBytes())+"more bytes after the 32 that head reads")
 	write(t, e.root+"/proc/uptime", uptime)
 	e.writeData(t, startData(runCode, gatewayURL, gatewayAddress, 60))
+	e.writeBlocked(t, ec2Blocked)
 	write(t, e.userData, startData(runCode, gatewayURL, gatewayAddress, 60))
 	return e
 }
@@ -275,6 +286,14 @@ func newEnv(t *testing.T, path string) *env {
 func (e *env) writeData(t *testing.T, content string) {
 	t.Helper()
 	if err := os.WriteFile(e.data, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeBlocked writes content to the blocked addresses file, mode 0600.
+func (e *env) writeBlocked(t *testing.T, content string) {
+	t.Helper()
+	if err := os.WriteFile(e.root+blockedFile, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -367,9 +386,9 @@ func (e *env) environ(vars ...string) []string {
 
 // run runs qory-machine-start once and checks what every run must leave: no secret
 // marker in stdout, stderr or the stubs' arguments, no token marker in stdout or stderr,
-// no run code file, no start data file unless dataStays is set, and systemctl poweroff
-// as the last command. A folder at the start data file's path may stay, since rm -f
-// does not remove a folder.
+// no run code file, no start data file and no blocked addresses file unless dataStays is
+// set, and systemctl poweroff as the last command. A folder at either file's path may
+// stay, since rm -f does not remove a folder.
 func (e *env) run(t *testing.T, sh string, vars ...string) result {
 	t.Helper()
 	r := e.runScript(t, sh, "qory-machine-start", vars...)
@@ -378,6 +397,9 @@ func (e *env) run(t *testing.T, sh string, vars ...string) result {
 	}
 	if info, err := os.Lstat(e.data); !e.dataStays && !errors.Is(err, fs.ErrNotExist) && (err != nil || !info.IsDir()) {
 		t.Errorf("the start data file exists after the script exits: %v", err)
+	}
+	if info, err := os.Lstat(e.root + blockedFile); !e.dataStays && !errors.Is(err, fs.ErrNotExist) && (err != nil || !info.IsDir()) {
+		t.Errorf("the blocked addresses file exists after the script exits: %v", err)
 	}
 	if got := r.log[len(r.log)-1]; got != "systemctl poweroff" {
 		t.Errorf("the last command is %q, want systemctl poweroff", got)
@@ -507,8 +529,9 @@ func TestStartUnitRunsQory(t *testing.T) {
 				}
 				write(t, e.root+"/etc/docker/daemon.json", c.daemonJSON)
 			}
-			// A writer that was killed before its rename left this temporary file.
+			// A writer that was killed before its renames left these temporary files.
 			write(t, filepath.Dir(e.data)+"/.start-data.Ab12Cd", "left by a killed writer")
+			write(t, filepath.Dir(e.data)+"/.blocked-addresses.Ab12Cd", "left by a killed writer")
 			r := e.run(t, sh, "STUB_QORY_OUTPUT=1")
 			if got := entries(t, filepath.Dir(e.data)); len(got) != 0 {
 				t.Errorf("the start data folder contains %q after the run, want no file", got)
@@ -537,6 +560,7 @@ func TestStartUnitRunsQory(t *testing.T) {
 				"runuser-pwd " + e.root + "/var/lib/qory-machine/work",
 				"runuser-status-fd 3",
 				"runuser-start-data absent",
+				"runuser-blocked-addresses absent",
 				"runuser-steps present",
 				"sleep 90",
 				"systemctl poweroff",
@@ -606,6 +630,54 @@ func TestStartUnitRunsQory(t *testing.T) {
 			}
 			if work == "/" || inside(e.root+"/home/qory", work) || inside(work, e.root+"/home/qory") {
 				t.Errorf("qory runs in %s, which is / or is inside or contains HOME %s", work, e.root+"/home/qory")
+			}
+		})
+	}
+}
+
+// TestStartUnitBlockedAddresses checks that the script drops the packets to each address
+// of the blocked addresses file, with iptables for IPv4 and ip6tables for IPv6, in the
+// raw table's PREROUTING and then OUTPUT chain, in the file's order, before any other
+// command, and that it deletes the file before qory run.
+func TestStartUnitBlockedAddresses(t *testing.T) {
+	sh := bash(t)
+	path := commands(t, sh)
+	var sixteen []string
+	for i := range 8 {
+		sixteen = append(sixteen, fmt.Sprintf("192.0.2.%d", i+1), fmt.Sprintf("2001:db8::%d", i+1))
+	}
+	for _, c := range []struct {
+		name, content string
+		addresses     []string
+	}{
+		{name: "one IPv4 address", content: "192.0.2.1\n", addresses: []string{"192.0.2.1"}},
+		{name: "one IPv6 address", content: "2001:db8::1\n", addresses: []string{"2001:db8::1"}},
+		{name: "16 lines, no newline at the end", content: strings.Join(sixteen, "\n"), addresses: sixteen},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, path)
+			e.writeBlocked(t, c.content)
+			r := e.run(t, sh)
+			if r.status != 0 || r.stderr != "" {
+				t.Fatalf("status %d, stderr %q; want 0 and no line", r.status, r.stderr)
+			}
+			var want []string
+			for _, chain := range []string{"PREROUTING", "OUTPUT"} {
+				for _, address := range c.addresses {
+					tables := "iptables"
+					if strings.Contains(address, ":") {
+						tables = "ip6tables"
+					}
+					want = append(want, tables+" -w -t raw -I "+chain+" -d "+address+" -j DROP")
+				}
+			}
+			want = append(want, "shutdown -P +60")
+			if len(r.log) < len(want) || !slices.Equal(r.log[:len(want)], want) {
+				t.Errorf("the commands are\n%s\nwant them to start with\n%s", strings.Join(r.log, "\n"), strings.Join(want, "\n"))
+			}
+			if !slices.Contains(r.log, "runuser-blocked-addresses absent") {
+				t.Errorf("the blocked addresses file exists when qory runs:\n%s", strings.Join(r.log, "\n"))
 			}
 		})
 	}
@@ -1181,8 +1253,19 @@ func TestStartUnitFails(t *testing.T) {
 		folder    = "Remove {root}/run/qory-machine-start. The path is a link, not a folder, or a folder that another user owns."
 		symlink   = "Write the start data to {root}/run/qory-machine-start/start-data as a regular file. The path is a symbolic link."
 		irregular = "Write the start data to {root}/run/qory-machine-start/start-data as a regular file. The path is not a regular file."
+		// The lines of the blocked addresses file.
+		blockedMissing = "Install the start-data unit and qory-machine-start from one hive revision. {root}/run/qory-machine-start/blocked-addresses does not exist or is empty."
+		notAddress     = "Fix line %d of {root}/run/qory-machine-start/blocked-addresses. The line is not an IPv4 or IPv6 address."
 	)
 	good := func(code, url, address string) string { return startData(code, url, address, 60) }
+	// blocked writes content to the blocked addresses file.
+	blocked := func(content string) func(t *testing.T, root string) {
+		return func(t *testing.T, root string) { write(t, root+blockedFile, content) }
+	}
+	var seventeen strings.Builder
+	for i := range 17 {
+		fmt.Fprintf(&seventeen, "192.0.2.%d\n", i+1)
+	}
 	// doc is start data with the raw JSON texts of version and max_lifetime_minutes.
 	doc := func(version, lifetime string) string {
 		return `{"version": ` + version + `, "run_code": "` + runCode + `", "gateway": {"url": "https://gateway.example.com", "address": "10.0.1.5"}, "max_lifetime_minutes": ` + lifetime + `}`
@@ -1364,6 +1447,46 @@ func TestStartUnitFails(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			},
+		},
+		{name: "no blocked addresses file", setup: func(t *testing.T, root string) { remove(t, root+blockedFile) }, want: blockedMissing},
+		{name: "empty blocked addresses file", setup: blocked(""), want: blockedMissing},
+		{name: "a blocked address as a name", setup: blocked("169.254.169.254\nmetadata.example.com\n"), want: fmt.Sprintf(notAddress, 2)},
+		{name: "a blocked address with a prefix length", setup: blocked("169.254.0.0/16\n"), want: fmt.Sprintf(notAddress, 1)},
+		{name: "a blank line in the blocked addresses", setup: blocked("169.254.169.254\n\nfd00:ec2::254\n"), want: fmt.Sprintf(notAddress, 2)},
+		{name: "17 blocked addresses", setup: blocked(seventeen.String()), want: "Keep at most 16 lines in {root}/run/qory-machine-start/blocked-addresses. The file has more."},
+		// The script removes the link, and the file it links to stays.
+		{
+			name: "the blocked addresses file is a link",
+			want: "Write the blocked addresses to {root}/run/qory-machine-start/blocked-addresses as a regular file. The path is a symbolic link.",
+			setup: func(t *testing.T, root string) {
+				remove(t, root+blockedFile)
+				write(t, root+"/target", ec2Blocked)
+				link(t, root+"/target", root+blockedFile)
+			},
+			check: func(t *testing.T, root string) { fileStays(t, root+"/target", ec2Blocked) },
+		},
+		{
+			name: "a folder at the blocked addresses file",
+			want: "Write the blocked addresses to {root}/run/qory-machine-start/blocked-addresses as a regular file. The path is not a regular file.",
+			setup: func(t *testing.T, root string) {
+				remove(t, root+blockedFile)
+				if err := os.Mkdir(root+blockedFile, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "another user's blocked addresses file", want: "Write {root}/run/qory-machine-start/blocked-addresses as root. Another user owns the file.",
+			setup: func(t *testing.T, root string) { otherOwnerFile(t, root+blockedFile) },
+		},
+		{
+			name: "blocked addresses file not readable", want: "Check that root can read {root}/run/qory-machine-start/blocked-addresses. Reading the file failed.",
+			setup: func(t *testing.T, root string) {
+				skipRoot(t)
+				if err := os.Chmod(root+blockedFile, 0); err != nil {
+					t.Fatal(err)
+				}
 			},
 		},
 		{name: "iptables fails", stage: "start data read", vars: []string{"STUB_FAIL_IPTABLES=1"}, ran: "iptables -w -t raw -I PREROUTING -d 169.254.169.254 -j DROP", want: "Check that iptables can add rules to the raw table on this machine image. Adding the PREROUTING rule that drops packets to 169.254.169.254 failed."},
@@ -1903,6 +2026,14 @@ func TestStartUnitFiles(t *testing.T) {
 		}
 	}
 
+	// The start script drops the packets to the addresses that the start-data unit writes,
+	// and contains no address.
+	for _, address := range strings.Fields(ec2Blocked) {
+		if strings.Contains(read(t, "qory-machine-start"), address) {
+			t.Errorf("qory-machine-start contains the address %s", address)
+		}
+	}
+
 	files := map[string]string{"qory-machine.service": unit, "qory-machine-data-aws-ec2.service": ec2Unit}
 	for _, name := range []string{"qory-machine-start", "qory-machine-data-aws-ec2"} {
 		script := read(t, name)
@@ -2060,7 +2191,8 @@ func entries(t *testing.T, dir string) []string {
 
 // TestDataUnitWritesStartData follows one boot on EC2: the script gets an IMDSv2 token,
 // reads the user data with the token on stdin, and writes it to the start data file,
-// mode 0600, in a folder of mode 0700, with no other file in the folder.
+// and the two metadata addresses to the blocked addresses file, each mode 0600, in a
+// folder of mode 0700, with no other file in the folder.
 func TestDataUnitWritesStartData(t *testing.T) {
 	sh := bash(t)
 	path := commands(t, sh)
@@ -2104,8 +2236,14 @@ func TestDataUnitWritesStartData(t *testing.T) {
 			if got := mode(t, dir); got != fs.ModeDir|0o700 {
 				t.Errorf("the start data folder has mode %v, want 0700", got)
 			}
-			if got := entries(t, dir); !slices.Equal(got, []string{"start-data"}) {
-				t.Errorf("the start data folder contains %q, want only start-data", got)
+			if got := read(t, dir+"/blocked-addresses"); got != ec2Blocked {
+				t.Errorf("the blocked addresses file is %q, want %q", got, ec2Blocked)
+			}
+			if got := mode(t, dir+"/blocked-addresses"); got != 0o600 {
+				t.Errorf("the blocked addresses file has mode %v, want 0600", got)
+			}
+			if got := entries(t, dir); !slices.Equal(got, []string{"blocked-addresses", "start-data"}) {
+				t.Errorf("the start data folder contains %q, want only blocked-addresses and start-data", got)
 			}
 		})
 	}
@@ -2185,6 +2323,17 @@ func TestDataUnitFails(t *testing.T) {
 				write(t, dir+"/start-data", "earlier data")
 			},
 			check: func(t *testing.T, root string) { fileStays(t, root+handOff, "earlier data") },
+		},
+		{
+			name: "a file at blocked-addresses", status: 1, want: "Remove {root}/run/qory-machine-start/blocked-addresses. The path exists before this unit writes it.\n",
+			left: []string{"blocked-addresses"},
+			setup: func(t *testing.T, _, dir string) {
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				write(t, dir+"/blocked-addresses", "192.0.2.1\n")
+			},
+			check: func(t *testing.T, root string) { fileStays(t, root+blockedFile, "192.0.2.1\n") },
 		},
 		{
 			name: "a file at the start data folder", status: 1, want: folder + "\n", notFolder: true,

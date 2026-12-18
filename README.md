@@ -580,22 +580,43 @@ systemd units. Their files are in `machine/` in this repository, and in
    systemctl enable qory-machine.service qory-machine-data-aws-ec2.service
    ```
 
-The start unit reads the start data from `/run/qory-machine-start/start-data`. A
-start-data unit, a unit of the instance admin, cloud-init, or a step on a bare host can
-write the file. Each writer follows this rule:
+The start unit reads the start data from `/run/qory-machine-start/start-data`, and the
+blocked addresses from `/run/qory-machine-start/blocked-addresses`. A start-data unit, a
+unit of the instance admin, cloud-init, or a step on a bare host can write the files.
+Each writer follows this rule:
 
 - Make the folder `/run/qory-machine-start` as root, mode 0700.
-- Write the start data to a temporary file in that folder, mode 0600, then rename the
-  file to `start-data`. On failure, leave no file.
+- Write each file to a temporary file in that folder, mode 0600, then rename the
+  temporary file to `start-data` or `blocked-addresses`. On failure, leave neither file.
 - Finish before `qory-machine.service` starts. A systemd unit sets
   `Before=qory-machine.service`.
 
+`blocked-addresses` has one IPv4 or IPv6 address per line, at most 16 lines, and no
+blank line. It lists the addresses of the vendor's instance metadata
+service. The start-data unit for EC2 writes these two lines:
+
+```
+169.254.169.254
+fd00:ec2::254
+```
+
+Before Docker starts, the start unit drops every packet to each address, with
+`iptables` for an IPv4 address and `ip6tables` for an IPv6 address, in the `raw`
+table's `PREROUTING` and `OUTPUT` chains. Install the start unit and the start-data
+unit from the same hive revision: a start unit of this revision powers off a machine
+whose start-data unit writes no `blocked-addresses`.
+
 The start unit fails when the folder path is a link, is not a folder, or is a folder
-that another user owns. It fails on a symbolic link, on a file that is not a regular
-file, and on a file that root does not own. When the file is missing or empty, it prints
-"Install the start-data unit for this machine's vendor.
-/run/qory-machine-start/start-data does not exist or is empty." It deletes the file
-after the read. A failed start-data unit for EC2 powers the machine off.
+that another user owns. For each file, it fails on a symbolic link, on a file that is
+not a regular file, and on a file that root does not own. When `start-data` is missing
+or empty, it prints "Install the start-data unit for this machine's vendor.
+/run/qory-machine-start/start-data does not exist or is empty." When
+`blocked-addresses` is missing or empty, it prints "Install the start-data unit and
+qory-machine-start from one hive revision.
+/run/qory-machine-start/blocked-addresses does not exist or is empty." It also fails on
+a `blocked-addresses` file with a line that is not an address, or with more than 16
+lines. Each failure powers the machine off. The start unit deletes each file after the
+read. A failed start-data unit for EC2 powers the machine off.
 
 Just before `qory run`, the start unit writes the steps of the machine's start to
 `/var/lib/qory-machine/steps.jsonl`, owner root, mode 0644, and passes the file to
