@@ -95,8 +95,9 @@ var (
 	dispatchIDShape = regexp.MustCompile(`^dp_[0-9a-hjkmnp-tv-z]{16}$`)
 )
 
-// Config is what a [Client] signs requests and checks answers with. The caller reads
-// it from the provisioner's state; the client reads no file.
+// Config is what a [Client] signs requests and checks answers with, and the prebuild
+// image its claims contain. The caller reads it from the provisioner's state and
+// settings; the client reads no file.
 type Config struct {
 	// URL is Qory Apiary's origin: https://, or http:// to a loopback address, with no
 	// path and no trailing slash.

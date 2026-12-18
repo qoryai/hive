@@ -42,6 +42,9 @@ func leaks(s, secret string) bool {
 	return strings.Contains(s, "MARKER") || strings.Contains(s, secret) || strings.Contains(s, "qecr_") || strings.Contains(s, "qak_") || strings.Contains(s, "qecp_")
 }
 
+// fixtureImage is the prebuild_image of the fixture's settings file.
+const fixtureImage = "registry.example.com/qory/prebuild@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
 // provisionerFixture is a state folder enrolled with the fake Qory Apiary, a settings
 // file whose adapter is the fake adapter, and the fake adapter's folder.
 type provisionerFixture struct {
@@ -74,6 +77,7 @@ func newProvisionerFixture(t *testing.T) *provisionerFixture {
 		"apiary_url":      srv.URL,
 		"gateway_address": "::ffff:10.0.1.5",
 		"adapter":         map[string]string{"command": exe, "settings": adapterSettings},
+		"prebuild_image":  fixtureImage,
 	})
 	f.settings = writeFile(t, dir, "settings.json", string(b))
 	return f
@@ -206,6 +210,12 @@ func TestServeRuns(t *testing.T) {
 	}
 	if !slices.Equal(d.Offers, fakeOffers) {
 		t.Errorf("the claim sent the offers %+v, want %+v", d.Offers, fakeOffers)
+	}
+	for _, c := range f.srv.Calls() {
+		var claim contracts.Claim
+		if c.Route == provisionertest.RouteClaim && (json.Unmarshal(c.Body, &claim) != nil || claim.PrebuildImage != fixtureImage) {
+			t.Errorf("a claim sent the body %s, want prebuild_image %s", c.Body, fixtureImage)
+		}
 	}
 	if got, want := f.commands(t), []string{"check", "list", "make"}; !slices.Equal(got, want) {
 		t.Errorf("the adapter ran %q, want %q", got, want)
