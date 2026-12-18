@@ -347,16 +347,6 @@ The changes to Hive that no release contains yet, in the shape of
   the start script prints "Install the start-data unit for this machine's vendor.
   /run/qory-machine-start/start-data does not exist or is empty." and powers the
   machine off.
-- In every machine image, install `machine/qory-machine-engine-docker` as
-  `/usr/local/libexec/qory/qory-machine-engine`, mode 0755, and
-  `machine/qory-machine-engine-docker.conf` as
-  `/etc/systemd/system/qory-machine.service.d/engine.conf`, mode 0644, from the same
-  hive revision as the start script, as the README section "The machine image" lists.
-  Without the hook, the start script prints "Install the engine hook at
-  /usr/local/libexec/qory/qory-machine-engine as a regular file. The path is missing, a
-  symbolic link or not a regular file." and powers the machine off. Without
-  `engine.conf`, Docker can start before the start script writes its configuration,
-  and then runs without the engine proxy.
 - Build the machine image with a qory that writes its status and error lines to the
   descriptor in `QORY_STATUS_FD`. With an earlier qory, the console and the machine log
   contain no line of qory run, and qory run's errors are only in the machine's journal,

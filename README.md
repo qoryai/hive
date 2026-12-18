@@ -577,6 +577,10 @@ provisioner image.
      mode 0755;
    - `qory-machine-engine-docker.conf` as
      `/etc/systemd/system/qory-machine.service.d/engine.conf`, mode 0644.
+
+   Install both from the same hive revision as the start unit. Without the hook, every
+   machine powers off. Without `engine.conf`, Docker can start before the start unit
+   writes its configuration, and then runs without the engine proxy, with no error.
 3. Install the start-data unit for the image's vendor. On EC2, it reads the start data
    from the user data:
    - `qory-machine-data-aws-ec2.service` as
