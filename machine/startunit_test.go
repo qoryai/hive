@@ -1941,7 +1941,8 @@ func TestEngineHookDocker(t *testing.T) {
 	}
 }
 
-// stepNames are the names of the steps in the steps file, in order.
+// stepNames are the names of the steps in the steps file, in order. The engine hook
+// gives the fourth name; the Docker hook gives start Docker.
 var stepNames = []string{"boot", "read start data", "set firewall", "start Docker", "write run code"}
 
 // stepTime is a time in the steps file: UTC to the millisecond.
