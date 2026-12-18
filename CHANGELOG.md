@@ -273,6 +273,9 @@ The changes to Hive that no release contains yet, in the shape of
 
 ### Fixed
 
+- After a dispatch ends, the provisioner waits until the machine stops, at most 3
+  minutes, before it reads the machine log and deletes the machine, so the log shows
+  the end of the run.
 - The start unit waits 90 seconds after `qory run` exits before it powers the machine
   off, so the provisioner reads the machine log while the machine still runs.
 - A machine log that EC2 or the adapter cut is uploaded as truncated.
