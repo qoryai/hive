@@ -3,19 +3,22 @@
 # qory-machine-data-aws-ec2.service at boot, once, before qory-machine.service. It reads
 # the EC2 user data, which is the start data, from the instance metadata service with
 # IMDSv2, and writes it to /run/qory-machine-start/start-data by the rule in the header
-# of qory-machine.service. It fails when the folder path is a link, is not a folder, or
-# is a folder that another user owns, and when a path exists at start-data before the
-# write.
+# of qory-machine.service. By the same rule, it writes the addresses of the instance
+# metadata service, 169.254.169.254 and fd00:ec2::254, one per line, to
+# /run/qory-machine-start/blocked-addresses. It fails when the folder path is a link, is
+# not a folder, or is a folder that another user owns, and when a path exists at
+# start-data or blocked-addresses before the write.
 #
 # The machine image must contain bash 5, curl, and the coreutils chmod, mkdir, mktemp,
 # mv and rm.
 #
 # The token and the start data reach no output and no command argument. The token
 # reaches curl on stdin, and the start data goes from curl's stdout into a temporary
-# file in /run/qory-machine-start, which the script then renames to start-data. Each
-# failure and each signal prints one line to stderr; the line starts with its fix and
-# contains no secret. After a failure or a signal, the script removes the temporary
-# file, so it writes no start-data file.
+# file in /run/qory-machine-start. Once both temporary files are written, the script
+# renames them to blocked-addresses and start-data. Each failure and each signal prints
+# one line to stderr; the line starts with its fix and contains no secret. After a
+# failure or a signal, the script removes the temporary files and a renamed
+# blocked-addresses, so it leaves neither file.
 #
 # QORY_MACHINE_ROOT, when set, is a folder that every path below is placed under. The
 # tests set it; qory-machine-data-aws-ec2.service leaves it unset.
@@ -27,14 +30,19 @@ export LC_ALL=C
 root=${QORY_MACHINE_ROOT:-}
 data_dir=$root/run/qory-machine-start
 data_file=$data_dir/start-data
+blocked_file=$data_dir/blocked-addresses
 tmp=
+blocked_tmp=
+renamed=
 
 on_exit() {
-	local status=$?
+	local status=$? path
 	set +e
-	if [[ -n $tmp ]]; then
-		rm -f -- "$tmp" 2>/dev/null
-	fi
+	for path in "$tmp" "$blocked_tmp" "$renamed"; do
+		if [[ -n $path ]]; then
+			rm -f -- "$path" 2>/dev/null
+		fi
+	done
 	exit "$status"
 }
 trap on_exit EXIT
@@ -75,11 +83,17 @@ fi
 [[ ! -L $data_dir && -d $data_dir && -O $data_dir ]] ||
 	fail "Remove $data_dir. The path is a link, not a folder, or a folder that another user owns."
 chmod 0700 "$data_dir" 2>/dev/null || fail "Check that root can set the mode of $data_dir. Setting the folder to mode 0700 failed."
-[[ ! -e $data_file && ! -L $data_file ]] || fail "Remove $data_file. The path exists before this unit writes it."
-# mktemp makes the file with mode 0600. The check above leaves no path at start-data, so
-# the rename makes it.
+for path in "$data_file" "$blocked_file"; do
+	[[ ! -e $path && ! -L $path ]] || fail "Remove $path. The path exists before this unit writes it."
+done
+# mktemp makes each file with mode 0600. The check above leaves no path at start-data or
+# blocked-addresses, so each rename makes the file.
 tmp=$(mktemp "$data_dir/.start-data.XXXXXX" 2>/dev/null) ||
 	fail "Check that root can write $data_dir. Making a temporary file in the folder failed."
+blocked_tmp=$(mktemp "$data_dir/.blocked-addresses.XXXXXX" 2>/dev/null) ||
+	fail "Check that root can write $data_dir. Making a temporary file in the folder failed."
+printf '%s\n' 169.254.169.254 fd00:ec2::254 2>/dev/null >"$blocked_tmp" ||
+	fail "Check that root can write $data_dir. Writing $blocked_tmp failed."
 
 # The token reaches curl on stdin, so it is no argument.
 printf 'X-aws-ec2-metadata-token: %s\n' "$token" |
@@ -87,5 +101,10 @@ printf 'X-aws-ec2-metadata-token: %s\n' "$token" |
 	fail "Launch this machine with the start data as its user data. The user data request to 169.254.169.254 failed after 5 retries."
 unset token
 
+mv -f -- "$blocked_tmp" "$blocked_file" 2>/dev/null ||
+	fail "Check that root can write $data_dir. Renaming $blocked_tmp to $blocked_file failed."
+blocked_tmp=
+renamed=$blocked_file
 mv -f -- "$tmp" "$data_file" 2>/dev/null || fail "Check that root can write $data_dir. Renaming $tmp to $data_file failed."
 tmp=
+renamed=

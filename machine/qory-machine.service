@@ -8,20 +8,28 @@
 # Install and enable the start-data unit for the image's vendor as well: on EC2,
 # qory-machine-data-aws-ec2.service and its script qory-machine-data-aws-ec2.
 #
-# The start data reaches the script in one file, /run/qory-machine-start/start-data.
-# A unit for the machine's vendor writes the file before this unit starts. A unit for
-# another vendor, a unit of the instance admin, cloud-init or a step on a bare host can
-# write it too. Each writer follows this rule:
+# The start data reaches the script in the file /run/qory-machine-start/start-data, and
+# the blocked addresses in the file /run/qory-machine-start/blocked-addresses. A unit for
+# the machine's vendor writes both files before this unit starts. A unit for another
+# vendor, a unit of the instance admin, cloud-init or a step on a bare host can write
+# them too. Each writer follows this rule:
 #   - Make the folder /run/qory-machine-start as root, mode 0700.
-#   - Write the start data to a temporary file in that folder, mode 0600, then rename
-#     the file to start-data. On failure, leave no file.
+#   - Write each file to a temporary file in that folder, mode 0600, then rename the
+#     temporary file to start-data or blocked-addresses. On failure, leave neither file.
 #   - Finish before qory-machine.service starts. A systemd unit sets
 #     Before=qory-machine.service.
+# blocked-addresses has one IPv4 or IPv6 address per line, at most 16 lines, and no blank
+# or repeated line. It lists the addresses of the vendor's instance metadata service; on
+# EC2, 169.254.169.254 and fd00:ec2::254. The script drops every packet to each address
+# before docker.service starts. A machine image needs this unit's script and the vendor's
+# start-data unit from the same hive revision.
 # The script fails when the folder path is a link, is not a folder, or is a folder that
-# another user owns. It fails on a symbolic link, on a file that is not a regular file,
-# and on a file that root does not own. It treats an empty file as missing. It deletes
-# the file after the read. No file from an earlier boot remains: /run is a tmpfs, and
-# each machine boots once.
+# another user owns. For each file, it fails on a symbolic link, on a file that is not a
+# regular file, and on a file that root does not own, and it treats an empty file as
+# missing. It fails on a blocked-addresses file with a line that is not an address, with
+# more than 16 lines, or with a repeated line. Each failure powers the machine off. The
+# script deletes each file after the read. No file from an earlier boot remains: /run is
+# a tmpfs, and each machine boots once.
 
 [Unit]
 Description=Run qory on this machine, then power it off
