@@ -326,6 +326,7 @@ func TestToLoop(t *testing.T) {
 		{provisioner.ErrLeaseExpired, loop.ErrLeaseExpired},
 		{provisioner.ErrMachineExists, loop.ErrMachineExists},
 		{provisioner.ErrForbidden, loop.ErrForbidden},
+		{provisioner.ErrMachineLogExists, loop.ErrMachineLogExists},
 	} {
 		err := fmt.Errorf("the release of dp_0123456789abcdef: %w", c.client)
 		got := toLoop(err)
@@ -334,7 +335,7 @@ func TestToLoop(t *testing.T) {
 		}
 	}
 	for _, err := range []error{
-		provisioner.ErrNotFound, provisioner.ErrMachineLogExists, provisioner.ErrNoGateway,
+		provisioner.ErrNotFound, provisioner.ErrNoGateway,
 		provisioner.ErrRateLimited, provisioner.ErrUnsigned, provisioner.ErrTooLarge, provisioner.ErrUnreachable,
 		provisioner.ErrAnswerUnusable, context.Canceled,
 		&provisioner.Refusal{What: "the dispatched for dp_0123456789abcdef", Status: 403, Code: "forbidden"},

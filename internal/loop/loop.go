@@ -121,6 +121,10 @@ var (
 	// ErrForbidden is a signed 403 forbidden: the dispatch is unknown or of another node
 	// pool.
 	ErrForbidden = errors.New("403 forbidden")
+	// ErrMachineLogExists is a signed 409 machine_log_exists: the dispatch has a
+	// machine log. Qory Apiary takes one per dispatch, so an upload sent again after
+	// its answer was lost gets it, and the log counts as uploaded.
+	ErrMachineLogExists = errors.New("409 machine_log_exists")
 	// ErrMachineEndUnusable is a signed answer to machine-end that breaks the
 	// contract, such as a 2xx other than 204. A post of deleting or delete_failed
 	// counts as done. A post of gone counts as failed and is sent again, because gone
@@ -171,7 +175,8 @@ type Apiary interface {
 	Release(ctx context.Context, dispatchID, reason string) error
 	// MachineLog uploads the machine's log of the dispatch, or the error of a make
 	// that made no machine. truncated is true when the log is the last part of a
-	// longer one.
+	// longer one. Its error wraps [ErrMachineLogExists] or [ErrForbidden] for those
+	// refusals.
 	MachineLog(ctx context.Context, dispatchID, log string, truncated bool) error
 	// MachineEnd sends how the removal of the dispatch's machine went, with one try and
 	// no retries: deleting, gone or delete_failed. Its error wraps

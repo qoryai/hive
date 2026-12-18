@@ -107,7 +107,7 @@ func (l *loop) watchOnce(ctx context.Context) {
 	defer func() { l.strays = strays }()
 	// acted are the machine ids that the stray loop acts on in this watch.
 	acted := map[string]bool{}
-	defer func() { l.pruneEmptyLogs(acted) }()
+	defer func() { l.pruneLogCounts(acted) }()
 	for _, m := range dispatchIDOrder(list.Machines) {
 		if ctx.Err() != nil {
 			return
@@ -250,10 +250,9 @@ func machinesByDispatchID(list []contracts.Machine) map[string]contracts.Machine
 
 // cleanUp reads the log of the entry's machine, uploads it, deletes the machine and
 // sends machine-end. The delete runs after a failed read of the log, and machine-end
-// after a failed delete. When the
-// delete returns gone, cleanUp sends gone as [loop.sendGone] does. When the delete
-// returns deleting or fails, the entry moves to the phase deleting, cleanUp sends that
-// state, and the next watch calls cleanUp again. After a failed write of the journal,
+// after a failed delete. When the delete returns gone, cleanUp sends gone as
+// [loop.sendGone] does. When the delete returns deleting or fails, the entry moves to
+// the phase deleting, cleanUp sends that state, and the next watch calls cleanUp again. After a failed write of the journal,
 // the entry stays as it is and the next watch acts on it again. While [loop.uploadLog]
 // reads the log again at the next watch, cleanUp deletes nothing, sends no machine-end
 // and leaves the entry unchanged.
@@ -714,8 +713,10 @@ func (l *loop) lastMachineEnd(dispatchID string) string {
 // bytes, is uploaded as truncated. An empty log uploads nothing and returns later, so
 // the next watch reads it again, until the empty read number [EmptyLogReads] uploads
 // it. A failed upload returns later too, so the next watch reads and uploads the log
-// again, until the failed upload number [LogUploads]. After a successful upload, or
-// after that last failed one, the machine counts as logged.
+// again, until the failed upload number [LogUploads]. [ErrMachineLogExists] counts as
+// uploaded, and [ErrForbidden] as the last failed upload, because a later upload gets
+// the same refusal. After a successful upload, or after the last failed one, the
+// machine counts as logged.
 func (l *loop) uploadLog(ctx context.Context, dispatchID, machineID string, attrs []any) (later bool) {
 	got, err := l.Machines.Log(ctx, machineID)
 	if err != nil {
@@ -727,16 +728,18 @@ func (l *loop) uploadLog(ctx context.Context, dispatchID, machineID string, attr
 		return true
 	}
 	err = l.Apiary.MachineLog(ctx, dispatchID, got.Log, got.Truncated || len(got.Log) >= adapterio.MaxLog)
-	if err != nil && l.countFailedLog(machineID) < LogUploads {
+	switch {
+	case err == nil:
+		l.Log.Info("uploaded a machine's log", attrs...)
+	case errors.Is(err, ErrMachineLogExists):
+		l.Log.Info("the dispatch has a machine log already", attrs...)
+	case !errors.Is(err, ErrForbidden) && l.countFailedLog(machineID) < LogUploads:
 		l.Log.Warn("uploading a machine's log failed, and the next watch uploads it again", append(attrs, errorAttr(err, nil))...)
 		return true
+	default:
+		l.Log.Warn("uploading a machine's log failed", append(attrs, errorAttr(err, nil))...)
 	}
 	l.setLogged(machineID, true)
-	if err != nil {
-		l.Log.Warn("uploading a machine's log failed", append(attrs, errorAttr(err, nil))...)
-		return false
-	}
-	l.Log.Info("uploaded a machine's log", attrs...)
 	return false
 }
 
@@ -748,12 +751,12 @@ func (l *loop) hasLaterLog(machineID string) bool {
 	return l.emptyLogs[machineID] > 0 || l.failedLogs[machineID] > 0
 }
 
-// pruneEmptyLogs drops the counts of empty reads and failed uploads of each machine id
+// pruneLogCounts drops the counts of empty reads and failed uploads of each machine id
 // that neither has a journal entry nor is in acted, the machine ids that the stray loop
 // acted on in this watch: a stray that is deleting or no longer listed. It reads the
 // journal under l.mu, so a count that the claim path adds after its journal write is
 // kept. No code holds l.mu while it calls the journal.
-func (l *loop) pruneEmptyLogs(acted map[string]bool) {
+func (l *loop) pruneLogCounts(acted map[string]bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, e := range l.Journal.List() {
