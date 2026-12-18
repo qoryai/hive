@@ -63,8 +63,8 @@ func (a apiary) Release(ctx context.Context, dispatchID, reason string) error {
 	return toLoop(a.client.Release(ctx, dispatchID, reason))
 }
 
-// MachineLog uploads the machine's log of the dispatch. The contract never refuses a
-// machine log with 410 gone or 409 lease_expired, so its error matches no loop sentinel.
+// MachineLog uploads the machine's log of the dispatch. Its error matches the loop's
+// sentinel for 409 machine_log_exists and for a signed 403 forbidden.
 func (a apiary) MachineLog(ctx context.Context, dispatchID, log string, truncated bool) error {
 	return toLoop(a.client.MachineLog(ctx, dispatchID, log, truncated))
 }
@@ -81,6 +81,7 @@ var sentinels = []struct{ client, loop error }{
 	{provisioner.ErrLeaseExpired, loop.ErrLeaseExpired},
 	{provisioner.ErrMachineExists, loop.ErrMachineExists},
 	{provisioner.ErrForbidden, loop.ErrForbidden},
+	{provisioner.ErrMachineLogExists, loop.ErrMachineLogExists},
 }
 
 // toLoop is err as the loop reads it: a [refusal] when errors.Is matches err against a

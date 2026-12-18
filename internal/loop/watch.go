@@ -107,7 +107,7 @@ func (l *loop) watchOnce(ctx context.Context) {
 	defer func() { l.strays = strays }()
 	// acted are the machine ids that the stray loop acts on in this watch.
 	acted := map[string]bool{}
-	defer func() { l.pruneEmptyLogs(acted) }()
+	defer func() { l.pruneLogCounts(acted) }()
 	for _, m := range dispatchIDOrder(list.Machines) {
 		if ctx.Err() != nil {
 			return
@@ -205,8 +205,9 @@ func (l *loop) watchEntry(ctx context.Context, e journal.Entry, m contracts.Mach
 	case found && m.State == contracts.MachineDeleting:
 		l.Log.Info("the machine is deleting", attrs...)
 		l.cleanUpLogged(ctx, e)
-	case l.hasEmptyLog(e.MachineID):
-		// An earlier cleanup read an empty log and left the machine for this watch.
+	case l.hasLaterLog(e.MachineID):
+		// An earlier cleanup read an empty log, or failed to upload the log, and left
+		// the machine for this watch.
 		l.cleanUp(ctx, e)
 	case !found && l.Clock.Now().Sub(l.madeAt(e.DispatchID)) > ListGrace:
 		l.Log.Info("the machine is still not listed 5 minutes after its make", attrs...)
@@ -248,13 +249,13 @@ func machinesByDispatchID(list []contracts.Machine) map[string]contracts.Machine
 }
 
 // cleanUp reads the log of the entry's machine, uploads it, deletes the machine and
-// sends machine-end. Each step runs after a failure of the step before it. When the
-// delete returns gone, cleanUp sends gone as [loop.sendGone] does. When the delete
-// returns deleting or fails, the entry moves to the phase deleting, cleanUp sends that
-// state, and the next watch calls cleanUp again. After a failed write of the journal,
+// sends machine-end. The delete runs after a failed read of the log, and machine-end
+// after a failed delete. When the delete returns gone, cleanUp sends gone as
+// [loop.sendGone] does. When the delete returns deleting or fails, the entry moves to
+// the phase deleting, cleanUp sends that state, and the next watch calls cleanUp again. After a failed write of the journal,
 // the entry stays as it is and the next watch acts on it again. While [loop.uploadLog]
-// reads an empty log again at the next watch, cleanUp deletes nothing, sends no
-// machine-end and leaves the entry unchanged.
+// reads the log again at the next watch, cleanUp deletes nothing, sends no machine-end
+// and leaves the entry unchanged.
 func (l *loop) cleanUp(ctx context.Context, e journal.Entry) {
 	attrs := []any{slog.String("dispatch_id", e.DispatchID), slog.String("machine_id", e.MachineID)}
 	state, later, err := l.deleteMachine(ctx, e.DispatchID, e.MachineID, attrs)
@@ -411,7 +412,7 @@ func (l *loop) takeBack(ctx context.Context, m contracts.Machine) bool {
 // fails. Unless gone is done, the dispatch id becomes a pending stray, as
 // [loop.watchPending] describes. Any other dispatch id has no dispatch, so it gets one
 // delete and no machine-end, and the next watch finds the machine again if it is still
-// listed and not deleting. While [loop.uploadLog] reads an empty log again at the next
+// listed and not deleting. While [loop.uploadLog] reads the log again at the next
 // watch, cleanUpStray deletes nothing, sends no machine-end and writes no entry.
 func (l *loop) cleanUpStray(ctx context.Context, m contracts.Machine) bool {
 	attrs := []any{slog.String("dispatch_id", m.DispatchID), slog.String("machine_id", m.ID)}
@@ -711,8 +712,11 @@ func (l *loop) lastMachineEnd(dispatchID string) string {
 // the answer marks truncated, or that is at the adapter's bound of [adapterio.MaxLog]
 // bytes, is uploaded as truncated. An empty log uploads nothing and returns later, so
 // the next watch reads it again, until the empty read number [EmptyLogReads] uploads
-// it. Once a read returns a log that uploadLog uploads, the machine counts as logged,
-// also when the upload fails.
+// it. A failed upload returns later too, so the next watch reads and uploads the log
+// again, until the failed upload number [LogUploads]. [ErrMachineLogExists] counts as
+// uploaded, and [ErrForbidden] as the last failed upload, because a later upload gets
+// the same refusal. After a successful upload, or after the last failed one, the
+// machine counts as logged.
 func (l *loop) uploadLog(ctx context.Context, dispatchID, machineID string, attrs []any) (later bool) {
 	got, err := l.Machines.Log(ctx, machineID)
 	if err != nil {
@@ -723,36 +727,44 @@ func (l *loop) uploadLog(ctx context.Context, dispatchID, machineID string, attr
 		l.Log.Info("the machine's log is empty, and the next watch reads it again", attrs...)
 		return true
 	}
-	l.setLogged(machineID, true)
 	err = l.Apiary.MachineLog(ctx, dispatchID, got.Log, got.Truncated || len(got.Log) >= adapterio.MaxLog)
-	if err != nil {
+	switch {
+	case err == nil:
+		l.Log.Info("uploaded a machine's log", attrs...)
+	case errors.Is(err, ErrMachineLogExists):
+		l.Log.Info("the dispatch has a machine log already", attrs...)
+	case !errors.Is(err, ErrForbidden) && l.countFailedLog(machineID) < LogUploads:
+		l.Log.Warn("uploading a machine's log failed, and the next watch uploads it again", append(attrs, errorAttr(err, nil))...)
+		return true
+	default:
 		l.Log.Warn("uploading a machine's log failed", append(attrs, errorAttr(err, nil))...)
-		return false
 	}
-	l.Log.Info("uploaded a machine's log", attrs...)
+	l.setLogged(machineID, true)
 	return false
 }
 
-// hasEmptyLog is whether a read of the machine id's log returned an empty log and
-// left the machine for a later watch.
-func (l *loop) hasEmptyLog(machineID string) bool {
+// hasLaterLog is whether a read of the machine id's log returned an empty log, or its
+// upload failed, and left the machine for a later watch.
+func (l *loop) hasLaterLog(machineID string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.emptyLogs[machineID] > 0
+	return l.emptyLogs[machineID] > 0 || l.failedLogs[machineID] > 0
 }
 
-// pruneEmptyLogs drops the count of empty reads of each machine id that neither has a
-// journal entry nor is in acted, the machine ids that the stray loop acted on in this
-// watch: a stray that is deleting or no longer listed. It reads the journal under l.mu,
-// so a count that the claim path adds after its journal write is kept. No code holds
-// l.mu while it calls the journal.
-func (l *loop) pruneEmptyLogs(acted map[string]bool) {
+// pruneLogCounts drops the counts of empty reads and failed uploads of each machine id
+// that neither has a journal entry nor is in acted, the machine ids that the stray loop
+// acted on in this watch: a stray that is deleting or no longer listed. It reads the
+// journal under l.mu, so a count that the claim path adds after its journal write is
+// kept. No code holds l.mu while it calls the journal.
+func (l *loop) pruneLogCounts(acted map[string]bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, e := range l.Journal.List() {
 		acted[e.MachineID] = true
 	}
-	maps.DeleteFunc(l.emptyLogs, func(id string, _ int) bool { return !acted[id] })
+	drop := func(id string, _ int) bool { return !acted[id] }
+	maps.DeleteFunc(l.emptyLogs, drop)
+	maps.DeleteFunc(l.failedLogs, drop)
 }
 
 // countEmptyLog counts one more empty read of the machine id's log, and returns the
@@ -764,11 +776,21 @@ func (l *loop) countEmptyLog(machineID string) int {
 	return l.emptyLogs[machineID]
 }
 
+// countFailedLog counts one more failed upload of the machine id's log, and returns
+// the count.
+func (l *loop) countFailedLog(machineID string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.failedLogs[machineID]++
+	return l.failedLogs[machineID]
+}
+
 // setLogged marks the machine id as logged, or no longer.
 func (l *loop) setLogged(machineID string, logged bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.emptyLogs, machineID)
+	delete(l.failedLogs, machineID)
 	if logged {
 		l.logged[machineID] = true
 	} else {

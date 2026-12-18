@@ -323,43 +323,29 @@ func TestAFailedDeleteIsTriedAgain(t *testing.T) {
 	}
 }
 
-// TestEachCleanupStepRunsAfterAFailure fails the log's read or upload. The machine is
+// TestAFailedReadOfTheLogDeletesTheMachine fails the log's read. The machine is
 // deleted and the entry removed all the same.
-func TestEachCleanupStepRunsAfterAFailure(t *testing.T) {
-	for _, c := range []struct {
-		name      string
-		readErr   error
-		uploadErr error
-		uploads   int
-		msg       string
-	}{
-		{"the read fails", &adapter.Error{Command: "log", Kind: contracts.FailureOther, Message: "Check the vendor"}, nil, 0, "reading a machine's log failed"},
-		{"the upload fails", nil, errors.New("no answer from Qory Apiary"), 1, "uploading a machine's log failed"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			h := newHarness(t)
-			h.machines.logErr = c.readErr
-			h.apiary.logErr = c.uploadErr
-			h.apiary.setDispatched(dispatchA, loop.ErrGone)
-			h.start()
-			h.claim(newClaim(dispatchA))
-			if len(h.apiary.uploads) != c.uploads {
-				t.Errorf("the uploads are %v", h.apiary.uploads)
-			}
-			equal(t, "the adapter's calls", h.machines.takeCalls(), []string{
-				"check",
-				"make " + dispatchA + " " + pool,
-				"log " + machineID(1),
-				"delete " + machineID(1),
-			})
-			equal(t, "the journal", h.entries(), nil)
-			if len(h.find(c.msg)) != 1 {
-				t.Errorf("the log has no line %q", c.msg)
-			}
-			if err := h.stop(); err != nil {
-				t.Error(err)
-			}
-		})
+func TestAFailedReadOfTheLogDeletesTheMachine(t *testing.T) {
+	h := newHarness(t)
+	h.machines.logErr = &adapter.Error{Command: "log", Kind: contracts.FailureOther, Message: "Check the vendor"}
+	h.apiary.setDispatched(dispatchA, loop.ErrGone)
+	h.start()
+	h.claim(newClaim(dispatchA))
+	if len(h.apiary.uploads) != 0 {
+		t.Errorf("the uploads are %v", h.apiary.uploads)
+	}
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{
+		"check",
+		"make " + dispatchA + " " + pool,
+		"log " + machineID(1),
+		"delete " + machineID(1),
+	})
+	equal(t, "the journal", h.entries(), nil)
+	if len(h.find("reading a machine's log failed")) != 1 {
+		t.Error("the log has no line for the failed read")
+	}
+	if err := h.stop(); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -530,6 +516,137 @@ func TestAReadErrorAfterAnEmptyLog(t *testing.T) {
 	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-end " + dispatchA + " gone"})
 	if len(h.find("reading a machine's log failed")) != 1 {
 		t.Error("the log has no line for the failed read")
+	}
+	if err := h.stop(); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestAFailedUploadIsTriedAgain fails each upload of a machine's log on each path that
+// cleans up a machine: a stopped machine at a watch, a dispatch that ended at the claim
+// path's dispatched, and a stray with a dispatch id. Each failed upload leaves the
+// machine for the next watch, which reads and uploads the log again and sends no
+// machine-end, and the journal stays as it was after the first upload. The upload number
+// LogUploads fails too, and the machine is deleted and gone sent in that watch.
+func TestAFailedUploadIsTriedAgain(t *testing.T) {
+	for _, c := range []struct {
+		name, dispatchID, machineID string
+		// first makes the first upload of the log.
+		first func(h *harness)
+	}{
+		{"stopped", dispatchA, "i-a", func(h *harness) {
+			h.setEntries(dispatched(dispatchA, "i-a"))
+			h.machines.add("i-a", dispatchA, contracts.MachineStopped, epoch)
+			h.start()
+			h.tick()
+		}},
+		{"claim", dispatchA, machineID(1), func(h *harness) {
+			h.apiary.setDispatched(dispatchA, loop.ErrGone)
+			h.start()
+			h.claim(newClaim(dispatchA))
+		}},
+		{"stray", dispatchC, "i-s", func(h *harness) {
+			h.apiary.setDispatched(dispatchC, loop.ErrGone)
+			h.start()
+			h.machines.add("i-s", dispatchC, contracts.MachineRunning, epoch)
+			h.tick()
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.apiary.logErr = errors.New("no answer from Qory Apiary")
+			c.first(h)
+			entries := h.entries()
+			for i := 1; i < loop.LogUploads; i++ {
+				calls := h.machines.takeCalls()
+				if len(calls) == 0 || calls[len(calls)-1] != "log "+c.machineID || slices.Contains(calls, "delete "+c.machineID) {
+					t.Errorf("upload %d: the adapter's calls are %v, want a read and no delete", i, calls)
+				}
+				for _, call := range h.apiary.takeCalls() {
+					if strings.HasPrefix(call, "machine-end ") || i > 1 && strings.HasPrefix(call, "dispatched ") {
+						t.Errorf("upload %d: Qory Apiary got %q", i, call)
+					}
+				}
+				equal(t, "the journal", h.entries(), entries)
+				h.tick()
+			}
+			equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + c.machineID, "delete " + c.machineID})
+			equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + c.dispatchID + " false", "machine-end " + c.dispatchID + " gone"})
+			equal(t, "the machine logs", h.apiary.takeUploads(), slices.Repeat([]upload{{c.dispatchID, "boot\n", false}}, loop.LogUploads))
+			equal(t, "the journal", h.entries(), nil)
+			if got := len(h.find("uploading a machine's log failed, and the next watch uploads it again")); got != loop.LogUploads-1 {
+				t.Errorf("the log has %d lines for a failed upload that is tried again, want %d", got, loop.LogUploads-1)
+			}
+			if len(h.find("uploading a machine's log failed")) != 1 {
+				t.Error("the log has no line for the last failed upload")
+			}
+			if err := h.stop(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// TestAnUploadRefusalDeletesTheMachine refuses the upload of a stopped machine's log
+// with 409 machine_log_exists, which counts as uploaded, or with a signed 403
+// forbidden, which a later upload gets too. The machine is deleted and gone sent in
+// that watch, with no upload tried again.
+func TestAnUploadRefusalDeletesTheMachine(t *testing.T) {
+	for _, c := range []struct {
+		name, msg string
+		err       error
+		warn      bool
+	}{
+		{"409 machine_log_exists", "the dispatch has a machine log already", loop.ErrMachineLogExists, false},
+		{"403 forbidden", "uploading a machine's log failed", loop.ErrForbidden, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.apiary.logErr = fmt.Errorf("Qory Apiary answered: %w", c.err)
+			h.setEntries(dispatched(dispatchA, "i-a"))
+			h.machines.add("i-a", dispatchA, contracts.MachineStopped, epoch)
+			h.start()
+			h.machines.takeCalls()
+			h.tick()
+			equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-a", "delete i-a"})
+			equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchA + " false", "machine-end " + dispatchA + " gone"})
+			equal(t, "the journal", h.entries(), nil)
+			lines := h.find(c.msg)
+			if len(lines) != 1 || (lines[0]["level"] == "WARN") != c.warn {
+				t.Errorf("the log lines %q are %v, want one with a warning %t", c.msg, lines, c.warn)
+			}
+			if len(h.find("uploading a machine's log failed, and the next watch uploads it again")) != 0 {
+				t.Error("the log has a line for an upload that is tried again")
+			}
+			if err := h.stop(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// TestAnUploadAfterAFailedOne uploads the log of a stopped machine at the next watch
+// after a failed upload, and then deletes the machine.
+func TestAnUploadAfterAFailedOne(t *testing.T) {
+	h := newHarness(t)
+	h.apiary.logErr = errors.New("no answer from Qory Apiary")
+	h.setEntries(dispatched(dispatchA, "i-a"))
+	h.machines.add("i-a", dispatchA, contracts.MachineStopped, epoch)
+	h.start()
+	h.machines.takeCalls()
+	h.tick()
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-a"})
+	h.apiary.mu.Lock()
+	h.apiary.logErr = nil
+	h.apiary.mu.Unlock()
+	h.apiary.takeCalls()
+	h.tick()
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-a", "delete i-a"})
+	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchA + " false", "machine-end " + dispatchA + " gone"})
+	equal(t, "the machine logs", h.apiary.takeUploads(), slices.Repeat([]upload{{dispatchA, "boot\n", false}}, 2))
+	equal(t, "the journal", h.entries(), nil)
+	if len(h.find("uploaded a machine's log")) != 1 {
+		t.Error("the log has no line for the upload")
 	}
 	if err := h.stop(); err != nil {
 		t.Error(err)

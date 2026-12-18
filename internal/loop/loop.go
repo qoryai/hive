@@ -98,6 +98,10 @@ const (
 	// some seconds after the machine starts or stops. The delete of a machine with an
 	// empty log waits at most 2 watches.
 	EmptyLogReads = 3
+	// LogUploads is the number of uploads of a machine's log while each upload fails,
+	// one upload per watch. Qory Apiary can be busy for longer than the client's
+	// retries. The delete of a machine whose log upload fails waits at most 2 watches.
+	LogUploads = 3
 	// releaseTimeout bounds a release, and the upload of a make's error after it.
 	// Both run also after the context ends.
 	releaseTimeout = 30 * time.Second
@@ -117,6 +121,10 @@ var (
 	// ErrForbidden is a signed 403 forbidden: the dispatch is unknown or of another node
 	// pool.
 	ErrForbidden = errors.New("403 forbidden")
+	// ErrMachineLogExists is a signed 409 machine_log_exists: the dispatch has a
+	// machine log. Qory Apiary takes one per dispatch, so an upload sent again after
+	// its answer was lost gets it, and the log counts as uploaded.
+	ErrMachineLogExists = errors.New("409 machine_log_exists")
 	// ErrMachineEndUnusable is a signed answer to machine-end that breaks the
 	// contract, such as a 2xx other than 204. A post of deleting or delete_failed
 	// counts as done. A post of gone counts as failed and is sent again, because gone
@@ -167,7 +175,8 @@ type Apiary interface {
 	Release(ctx context.Context, dispatchID, reason string) error
 	// MachineLog uploads the machine's log of the dispatch, or the error of a make
 	// that made no machine. truncated is true when the log is the last part of a
-	// longer one.
+	// longer one. Its error wraps [ErrMachineLogExists] or [ErrForbidden] for those
+	// refusals.
 	MachineLog(ctx context.Context, dispatchID, log string, truncated bool) error
 	// MachineEnd sends how the removal of the dispatch's machine went, with one try and
 	// no retries: deleting, gone or delete_failed. Its error wraps
@@ -248,17 +257,18 @@ type Config struct {
 // when the journal cannot be written before a make or after it.
 func Run(ctx context.Context, cfg Config) error {
 	l := &loop{
-		Config:    cfg,
-		busy:      map[string]bool{},
-		logged:    map[string]bool{},
-		emptyLogs: map[string]int{},
-		sentEnd:   map[string]string{},
-		failedEnd: map[string]endFailure{},
-		made:      map[string]time.Time{},
-		claimed:   map[string]time.Time{},
-		goneRetry: map[string]goneRetry{},
-		pending:   map[string]string{},
-		goneDone:  map[string]time.Time{},
+		Config:     cfg,
+		busy:       map[string]bool{},
+		logged:     map[string]bool{},
+		emptyLogs:  map[string]int{},
+		failedLogs: map[string]int{},
+		sentEnd:    map[string]string{},
+		failedEnd:  map[string]endFailure{},
+		made:       map[string]time.Time{},
+		claimed:    map[string]time.Time{},
+		goneRetry:  map[string]goneRetry{},
+		pending:    map[string]string{},
+		goneDone:   map[string]time.Time{},
 	}
 	if l.Clock == nil {
 		l.Clock = systemClock{}
@@ -304,14 +314,17 @@ type loop struct {
 	mu     sync.Mutex
 	// busy are the dispatches that the claim path works on. The watch skips them.
 	busy map[string]bool
-	// logged are the machine ids that get no more log reads in a cleanup: the read
-	// succeeded, a delete was accepted, or the machine reached its cleanup with no log
-	// read. An id leaves when its entry leaves the journal.
+	// logged are the machine ids that get no more log reads in a cleanup: the upload
+	// succeeded, the last upload of [LogUploads] failed, a delete was accepted, or the
+	// machine reached its cleanup with no log read. An id leaves when its entry leaves
+	// the journal.
 	logged map[string]bool
 	// emptyLogs is the number of empty reads of each machine id's log that left the
-	// machine for a later watch. An id leaves at each setLogged, and at the end of a
-	// watch when neither a journal entry nor a stray of that watch has it.
-	emptyLogs map[string]int
+	// machine for a later watch, and failedLogs the number of failed uploads that did.
+	// An id leaves both at each setLogged, and at the end of a watch when neither a
+	// journal entry nor a stray of that watch has it.
+	emptyLogs  map[string]int
+	failedLogs map[string]int
 	// sentEnd is the last machine-end state done for each entry, so that a state goes
 	// out once per change, or [machineEndStopped]. A restart starts with no record and
 	// sends the state once more.
