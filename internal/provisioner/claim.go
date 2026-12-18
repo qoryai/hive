@@ -56,6 +56,7 @@ type Claimed struct {
 // [MaxWaitSeconds], and offers, the machines the pool can make, 1 to 64 of them, or
 // none: Qory Apiary keeps the claim open up to waitSeconds while no work can be
 // claimed, and returns for a claim with offers only work that one of the offers fits.
+// The claim contains the config's PrebuildImage when it is set.
 // A signed 204 is no work: ok is false. A signed 200 is a request for one machine,
 // once checked, see [Claimed]; one of another revision than the one sent is
 // [ErrAnswerUnusable]. A refusal is a [*Refusal]: [ErrForbidden], [ErrNoGateway],
@@ -73,7 +74,7 @@ func (c *Client) Claim(ctx context.Context, waitSeconds int, offers []contracts.
 		what: what, kind: kindClaim, path: routeClaim, schema: "claim.schema.json",
 		limit: MaxClaimAnswer, timeout: ClaimTimeout,
 		body: func(t string) any {
-			return contracts.Claim{Version: 1, Time: t, WaitSeconds: waitSeconds, Offers: offers}
+			return contracts.Claim{Version: 1, Time: t, WaitSeconds: waitSeconds, Offers: offers, PrebuildImage: c.cfg.PrebuildImage}
 		},
 	})
 	if err != nil {

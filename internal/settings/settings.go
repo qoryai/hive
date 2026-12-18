@@ -40,6 +40,9 @@ type Settings struct {
 	// code, which Qory Apiary writes for a node pool installed with it, or "" when the
 	// member is left out. It is a path as [Adapter]'s paths are.
 	EnrolmentCodeFile string
+	// PrebuildImage is the prebuild image of the node pool's machines, pinned by its
+	// digest, which every claim contains, or "" when the member is left out.
+	PrebuildImage string
 }
 
 // Adapter is the machine adapter's program and its settings file. Each is an absolute
@@ -52,10 +55,10 @@ type Adapter struct {
 }
 
 // members are the settings' members, in the order an error lists the missing ones.
-var members = []string{"apiary_url", "gateway_address", "adapter", "enrolment_code_file"}
+var members = []string{"apiary_url", "gateway_address", "adapter", "enrolment_code_file", "prebuild_image"}
 
 // optional are the members that may be left out.
-var optional = []string{"enrolment_code_file"}
+var optional = []string{"enrolment_code_file", "prebuild_image"}
 
 // adapterMembers are the members of adapter, in the order an error lists the missing
 // ones. Neither may be left out.
@@ -81,7 +84,16 @@ var rules = map[string]string{
 	"adapter.command":     pathRule + "/usr/local/bin/qory-machines-aws-ec2",
 	"adapter.settings":    pathRule + "/etc/qory-provisioner/aws-ec2.json",
 	"enrolment_code_file": pathRule + "/run/qory-enrolment/provisioner/code, or leave it out",
+	"prebuild_image":      "an image pinned by its digest, name@sha256: and 64 lower-case hexadecimal digits, of at most 327 characters, or leave it out",
 }
+
+// digestShape and maxImage are the pattern and the maxLength, in characters, of
+// prebuild_image in claim.schema.json of provisioner/v1. The provisioner client checks
+// each claim against that schema before it sends the claim.
+var digestShape = regexp.MustCompile(`^.+@sha256:[0-9a-f]{64}$`)
+
+// maxImage is the most characters of prebuild_image.
+const maxImage = 327
 
 // Read reads the settings file at path, as [Parse] reads its bytes. A file larger than
 // 64 KiB is refused.
@@ -160,6 +172,8 @@ func Parse(b []byte) (Settings, error) {
 			good = true
 		case "enrolment_code_file":
 			s.EnrolmentCodeFile, good = cleanPath(raw)
+		case "prebuild_image":
+			s.PrebuildImage, good = image(raw)
 		}
 		if !good {
 			return Settings{}, wrong(name)
@@ -318,6 +332,12 @@ func adapter(raw jsontext.Value) (Adapter, error) {
 func cleanPath(raw jsontext.Value) (string, bool) {
 	s, ok := text(raw)
 	return s, ok && len(s) <= maxPath && filepath.IsAbs(s) && filepath.Clean(s) == s && !strings.ContainsRune(s, 0)
+}
+
+// image is an image reference that digestShape matches, of at most maxImage characters.
+func image(raw jsontext.Value) (string, bool) {
+	s, ok := text(raw)
+	return s, ok && utf8.RuneCountInString(s) <= maxImage && digestShape.MatchString(s)
 }
 
 // origin is Qory Apiary's origin, as [CheckOrigin] takes it, with one trailing slash

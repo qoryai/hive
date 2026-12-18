@@ -7,6 +7,9 @@ The changes to Hive that no release contains yet, in the shape of
 
 ### Added
 
+- The provisioner's settings file takes `prebuild_image`, the prebuild image of the node
+  pool's machines pinned by its digest, and each claim sends it, so Qory Apiary rebuilds
+  a target's image when the prebuild image changes.
 - A machine gets images and the runtime from the registry through the gateway. When the
   machine image contains `/etc/qory/run-code-lines`, the start script, `qory-machine-start`,
   writes a newline and the file's lines (`registry`, `apiary` and `runtimes`) after the

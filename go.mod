@@ -10,8 +10,8 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.338.2
 	github.com/aws/aws-sdk-go-v2/service/pricing v1.50.0
 	github.com/aws/smithy-go v1.28.5
-	github.com/qoryai/forager v0.7.1-0.20261203104452-42f0a413d231
-	github.com/qoryai/integrations v0.3.1-0.20261212155359-bbbba661474d
+	github.com/qoryai/forager v0.7.1-0.20261217000457-fabff7a2c65c
+	github.com/qoryai/integrations v0.3.1-0.20261218111457-791052db002a
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 )
 

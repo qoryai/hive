@@ -376,6 +376,36 @@ func TestAClaimSendsItsWait(t *testing.T) {
 	}
 }
 
+// TestAClaimSendsThePrebuildImage pins that a claim contains the config's
+// PrebuildImage, and leaves prebuild_image out when the config has none. The fake checks
+// each claim against the contract's closed schema, so a 204 is a claim the schema takes.
+func TestAClaimSendsThePrebuildImage(t *testing.T) {
+	const image = "registry.example.com/qory/prebuild@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for _, want := range []string{"", image} {
+		srv, _, clk, _ := setup(t)
+		srv.Hold = 0
+		cfg := srv.Config()
+		cfg.PrebuildImage = want
+		c, err := provisioner.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Now, c.Sleep = clk.read, clk.sleep
+		if _, ok, err := c.Claim(context.Background(), 0, nil); err != nil || ok {
+			t.Fatalf("image %q: %v %v", want, ok, err)
+		}
+		call := last(t, srv)
+		var body map[string]any
+		if err := json.Unmarshal(call.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		got, has := body["prebuild_image"]
+		if call.Status != http.StatusNoContent || has != (want != "") || (has && got != want) {
+			t.Errorf("image %q: status %d, the body %s", want, call.Status, call.Body)
+		}
+	}
+}
+
 // TestTheAnswersAreTheFixtures sends each claim answer fixture, signed, to a claim, and
 // checks what the client read.
 func TestTheAnswersAreTheFixtures(t *testing.T) {

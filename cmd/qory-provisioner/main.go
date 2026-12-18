@@ -200,7 +200,7 @@ func start(ctx context.Context, f serveFlags, e env, log *slog.Logger) int {
 	if err != nil {
 		return failed(ctx, log, err)
 	}
-	client, err := provisioner.New(provisioner.Config{URL: st.ApiaryURL, KeyID: st.AccessKeyID, Key: st.Key, Pin: st.Pin, InstanceID: st.InstanceID})
+	client, err := provisioner.New(provisioner.Config{URL: st.ApiaryURL, KeyID: st.AccessKeyID, Key: st.Key, Pin: st.Pin, InstanceID: st.InstanceID, PrebuildImage: s.PrebuildImage})
 	if err != nil {
 		return failed(ctx, log, err)
 	}
