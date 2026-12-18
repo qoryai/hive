@@ -39,7 +39,8 @@ one node pool; see
     "command": "/usr/local/bin/qory-machines-aws-ec2",
     "settings": "/etc/qory-provisioner/aws-ec2.json"
   },
-  "enrolment_code_file": "/run/qory-enrolment/provisioner/code"
+  "enrolment_code_file": "/run/qory-enrolment/provisioner/code",
+  "prebuild_image": "registry.example.com/qory/prebuild@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }
 ```
 
@@ -52,6 +53,10 @@ one node pool; see
   `settings` is the path of the adapter's settings file. Required.
 - `enrolment_code_file`: the path of the file with the node pool's enrolment code.
   Optional. See [Enrol the access key](#enrol-the-access-key).
+- `prebuild_image`: the prebuild image of the node pool's machines, pinned by its
+  digest: a name, `@sha256:` and 64 lower-case hexadecimal digits, at most 327
+  characters. Each claim sends it, and Qory Apiary rebuilds a target's image when the
+  prebuild image changes. Optional; without it, claims get no build.
 
 The pool's Machine limit in Qory Apiary is the only limit on how many machines exist
 at once: the provisioner makes a machine for each dispatch that it claims.

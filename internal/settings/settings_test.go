@@ -57,13 +57,17 @@ func TestParseTakesEveryMember(t *testing.T) {
 	}
 }
 
-// TestParseSetsTheDefaults pins no enrolment code file when the member is left out.
+// digest is the digest of an image, as prebuild_image ends.
+var digest = "@sha256:" + strings.Repeat("0123456789abcdef", 4)
+
+// TestParseSetsTheDefaults pins no enrolment code file and no prebuild image when the
+// members are left out.
 func TestParseSetsTheDefaults(t *testing.T) {
 	s, err := parse(t, valid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.EnrolmentCodeFile != "" {
+	if s.EnrolmentCodeFile != "" || s.PrebuildImage != "" {
 		t.Errorf("%+v", s)
 	}
 }
@@ -213,6 +217,7 @@ func TestParseRefusesAWrongValue(t *testing.T) {
 		"adapter.command":     "Set adapter.command" + wantPathRule + "/usr/local/bin/qory-machines-aws-ec2.",
 		"adapter.settings":    "Set adapter.settings" + wantPathRule + "/etc/qory-provisioner/aws-ec2.json.",
 		"enrolment_code_file": "Set enrolment_code_file" + wantPathRule + "/run/qory-enrolment/provisioner/code, or leave it out.",
+		"prebuild_image":      "Set prebuild_image in the settings file to an image pinned by its digest, name@sha256: and 64 lower-case hexadecimal digits, of at most 327 characters, or leave it out.",
 	}
 	paths := []string{`null`, `1`, `""`, `true`, `[]`, `{}`, `"qory-machines-aws-ec2"`, `"bin/qory-machines-aws-ec2"`, `"./qory-machines-aws-ec2"`,
 		`"/usr//local/bin/x"`, `"/usr/local/bin/"`, `"/usr/./local/bin/x"`, `"/usr/local/../bin/x"`, `"/usr/local/bin/x/.."`, `"/usr/local/bin/."`,
@@ -227,6 +232,9 @@ func TestParseRefusesAWrongValue(t *testing.T) {
 		"adapter.command":     paths,
 		"adapter.settings":    paths,
 		"enrolment_code_file": paths,
+		"prebuild_image": {`null`, `1`, `""`, `true`, `[]`, `{}`, `"registry.example.com/qory/prebuild:1.0"`, `"registry.example.com/qory/prebuild"`,
+			`"registry.example.com/qory/prebuild@sha256:` + strings.ToUpper(digest[8:]) + `"`, `"` + digest + `"`, `"registry.example.com/qory/prebuild` + digest[:len(digest)-1] + `"`,
+			`"registry.example.com/qory/prebuild` + digest + `0"`, `"registry.example.com/qory/prebuild@sha512:` + digest[8:] + `"`, `"` + strings.Repeat("a", 256) + digest + `"`},
 	}
 	for name, values := range bad {
 		for _, v := range values {
@@ -250,6 +258,7 @@ func TestParseTakesTheBounds(t *testing.T) {
 		"adapter.command":     {"/a", longest, "/opt/qory machines/aws-ec2", "/opt/a..b/.c", "/usr/local/bin/qory-machines-aws-ec2"},
 		"adapter.settings":    {"/a", longest, "/etc/qory-provisioner/aws-ec2.json"},
 		"enrolment_code_file": {"/a", longest, "/run/qory-enrolment/provisioner/code"},
+		"prebuild_image":      {"a" + digest, "registry.example.com/qory/prebuild:1.0" + digest, strings.Repeat("a", 255) + digest},
 	} {
 		for _, v := range values {
 			m := valid()
@@ -268,6 +277,11 @@ func TestParseTakesTheBounds(t *testing.T) {
 	m["gateway_address"] = "FD00:0:0::5"
 	if s, err := parse(t, m); err != nil || s.GatewayAddress.String() != "fd00::5" {
 		t.Errorf("%v %v", s.GatewayAddress, err)
+	}
+	m = valid()
+	m["prebuild_image"] = "registry.example.com/qory/prebuild" + digest
+	if s, err := parse(t, m); err != nil || s.PrebuildImage != "registry.example.com/qory/prebuild"+digest {
+		t.Errorf("%q %v", s.PrebuildImage, err)
 	}
 	m = valid()
 	set(m, "adapter.command", longest)
@@ -332,7 +346,7 @@ func TestParseRefusesASecretOrACode(t *testing.T) {
 // value, whatever the member.
 func TestNoErrorQuotesAValue(t *testing.T) {
 	const marker = "ZZ marker value"
-	for _, name := range []string{"apiary_url", "gateway_address", "adapter", "adapter.command", "adapter.settings", "enrolment_code_file"} {
+	for _, name := range []string{"apiary_url", "gateway_address", "adapter", "adapter.command", "adapter.settings", "enrolment_code_file", "prebuild_image"} {
 		m := valid()
 		set(m, name, marker)
 		_, err := parse(t, m)
