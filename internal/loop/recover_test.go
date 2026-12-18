@@ -63,19 +63,21 @@ func TestRestartRecovery(t *testing.T) {
 }
 
 // TestARecoveredDispatchThatEndedIsCleanedUp cleans up the machine of a recovered made
-// entry whose dispatched returns 410 gone.
+// entry whose dispatched returns 410 gone, once the machine stops.
 func TestARecoveredDispatchThatEndedIsCleanedUp(t *testing.T) {
 	h := newHarness(t)
 	h.setEntries(journal.Entry{DispatchID: dispatchA, Phase: journal.PhaseClaimed, MaxLifetimeMinutes: lifetime})
 	h.machines.add("i-a", dispatchA, contracts.MachineRunning, epoch)
 	h.apiary.setDispatched(dispatchA, loop.ErrGone)
 	h.start()
+	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"dispatched " + dispatchA + " i-a -"})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"check"})
+	h.stopped("i-a")
 	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{
-		"dispatched " + dispatchA + " i-a -",
 		"machine-log " + dispatchA + " false",
 		"machine-end " + dispatchA + " gone",
 	})
-	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"check", "log i-a", "delete i-a"})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-a", "delete i-a"})
 	equal(t, "the journal", h.entries(), nil)
 	if err := h.stop(); err != nil {
 		t.Error(err)

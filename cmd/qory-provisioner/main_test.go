@@ -51,8 +51,9 @@ machines. For each machine whose dispatch has no entry in the journal, serve sen
 dispatched for the dispatch:
   - On 204, serve adds the machine to the journal, with the longest lifetime of 10080
     minutes, and logs "took back the machine for its dispatch".
-  - On 410 gone, 409 lease_expired or a signed 403 forbidden, serve deletes the
-    machine.
+  - On 410 gone, serve deletes the machine once it stops, or 3 minutes after the
+    first 410 gone.
+  - On 409 lease_expired or a signed 403 forbidden, serve deletes the machine.
   - After any other failure, serve keeps the machine and sends dispatched again 60
     seconds later. Once the machine has run longer than 10080 minutes and 15 minutes,
     serve deletes it.

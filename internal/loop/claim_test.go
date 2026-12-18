@@ -238,15 +238,17 @@ func TestAMakeErrorIsUploadedOnlyWhenNoMachineExists(t *testing.T) {
 
 // TestAFirstDispatchedThatIsRefusedCleansUp sends dispatched, which returns 409
 // lease_expired or 410 gone. The loop reads the machine's log, uploads it, deletes the
-// machine and removes the entry. It sends no release after the make.
+// machine and removes the entry: at once after 409 lease_expired, and once the machine
+// stops after 410 gone. It sends no release after the make.
 func TestAFirstDispatchedThatIsRefusedCleansUp(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		err  error
-		msg  string
+		name  string
+		err   error
+		msg   string
+		stays bool
 	}{
-		{"lease_expired", fmt.Errorf("Qory Apiary answered: %w", loop.ErrLeaseExpired), "the lease of the dispatch expired before dispatched"},
-		{"gone", fmt.Errorf("Qory Apiary answered: %w", loop.ErrGone), "the dispatch ended"},
+		{"lease_expired", fmt.Errorf("Qory Apiary answered: %w", loop.ErrLeaseExpired), "the lease of the dispatch expired before dispatched", false},
+		{"gone", fmt.Errorf("Qory Apiary answered: %w", loop.ErrGone), "the dispatch ended, and the machine stays until it stops", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness(t)
@@ -254,6 +256,10 @@ func TestAFirstDispatchedThatIsRefusedCleansUp(t *testing.T) {
 			h.machines.logText = "boot\nqory run exited\n"
 			h.start()
 			h.claim(newClaim(dispatchA))
+			if c.stays {
+				equal(t, "the journal", h.entries(), []journal.Entry{typed(journal.Entry{DispatchID: dispatchA, Phase: journal.PhaseMade, MachineID: machineID(1), MaxLifetimeMinutes: lifetime})})
+				h.stopped(machineID(1))
+			}
 			equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{
 				"dispatched " + dispatchA + " " + machineID(1) + " " + madeType,
 				"machine-log " + dispatchA + " false",
@@ -283,15 +289,17 @@ func TestAFirstDispatchedThatIsRefusedCleansUp(t *testing.T) {
 
 // TestARefusedMachineThatShutsDownSendsDeletingThenGone makes a machine whose first
 // dispatched returns 409 lease_expired or 410 gone, and whose delete returns deleting
-// while the vendor shuts it down. The loop sends deleting, and gone once the machine
-// is no longer listed, and then removes the entry.
+// while the vendor shuts it down. After 410 gone, the delete waits until the machine
+// stops. The loop sends deleting, and gone once the machine is no longer listed, and
+// then removes the entry.
 func TestARefusedMachineThatShutsDownSendsDeletingThenGone(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		err  error
+		name  string
+		err   error
+		stays bool
 	}{
-		{"lease_expired", fmt.Errorf("Qory Apiary answered: %w", loop.ErrLeaseExpired)},
-		{"gone", fmt.Errorf("Qory Apiary answered: %w", loop.ErrGone)},
+		{"lease_expired", fmt.Errorf("Qory Apiary answered: %w", loop.ErrLeaseExpired), false},
+		{"gone", fmt.Errorf("Qory Apiary answered: %w", loop.ErrGone), true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness(t)
@@ -299,6 +307,9 @@ func TestARefusedMachineThatShutsDownSendsDeletingThenGone(t *testing.T) {
 			h.apiary.setDispatched(dispatchA, c.err)
 			h.start()
 			h.claim(newClaim(dispatchA))
+			if c.stays {
+				h.stopped(machineID(1))
+			}
 			equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{
 				"dispatched " + dispatchA + " " + machineID(1) + " " + madeType,
 				"machine-log " + dispatchA + " false",

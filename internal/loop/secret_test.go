@@ -87,13 +87,13 @@ func TestNoLogLineContainsTheRunCode(t *testing.T) {
 	h.machines.mu.Unlock()
 	h.apiary.setDispatched(dispatchC, errors.New("dispatched failed for "+runCode))
 	h.claim(newClaim(dispatchC))
-	// At the first watch, the dispatch ended, and the read of the log and the delete
+	// At the first watch, the machine stopped, and the read of the log and the delete
 	// fail with the run code.
 	h.machines.mu.Lock()
 	h.machines.logErr = &adapter.Error{Command: "log", Kind: contracts.FailureOther, Message: "log " + runCode}
 	h.machines.deleteErr = []error{&adapter.Error{Command: "delete", Kind: contracts.FailureOther, Message: "delete " + runCode}}
 	h.machines.mu.Unlock()
-	h.apiary.setDispatched(dispatchC, fmt.Errorf("dispatched failed for %s: %w", runCode, loop.ErrGone))
+	h.machines.setState(machineID(1), contracts.MachineStopped)
 	h.clock.Advance(loop.WatchInterval - 3*loop.ShortWait)
 	h.clock.waitPending(t, loop.WatchInterval)
 	// At the second watch, the upload of the log fails with the run code, and the

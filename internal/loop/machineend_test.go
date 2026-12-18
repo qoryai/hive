@@ -372,19 +372,18 @@ func TestPathsWithNoDeleteToday(t *testing.T) {
 }
 
 // TestAStrayWithADispatchIDGetsAnEntry writes a deleting entry with the shortest
-// lifetime for a machine with no entry whose dispatch ended, and follows the path of
-// any other entry.
+// lifetime for a stopped machine with no entry, and follows the path of any other
+// entry.
 func TestAStrayWithADispatchIDGetsAnEntry(t *testing.T) {
 	h := newHarness(t)
 	h.machines.lingering = true
-	h.apiary.setDispatched(dispatchC, loop.ErrGone)
 	h.start()
-	h.machines.add("i-s", dispatchC, contracts.MachineRunning, epoch)
+	h.machines.add("i-s", dispatchC, contracts.MachineStopped, epoch)
 	h.machines.takeCalls()
 	h.tick()
 	want := journal.Entry{DispatchID: dispatchC, Phase: journal.PhaseDeleting, MachineID: "i-s", MaxLifetimeMinutes: journal.MinLifetime}
 	equal(t, "the journal", h.entries(), []journal.Entry{want})
-	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s"), "machine-log " + dispatchC + " false", "machine-end " + dispatchC + " deleting"})
+	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchC + " false", "machine-end " + dispatchC + " deleting"})
 	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
 	h.machines.drop("i-s")
 	h.tick()
@@ -395,16 +394,15 @@ func TestAStrayWithADispatchIDGetsAnEntry(t *testing.T) {
 	}
 }
 
-// TestTwoStraysWithOneDispatchIDKeepTheFirstEntry leaves the second machine of a
-// dispatch id whose dispatch ended for a later watch, so that the second does not
-// replace the entry of the first.
+// TestTwoStraysWithOneDispatchIDKeepTheFirstEntry leaves the second stopped machine of
+// a dispatch id for a later watch, so that the second does not replace the entry of
+// the first.
 func TestTwoStraysWithOneDispatchIDKeepTheFirstEntry(t *testing.T) {
 	h := newHarness(t)
 	h.machines.lingering = true
-	h.apiary.setDispatched(dispatchC, loop.ErrGone)
 	h.start()
-	h.machines.add("i-1", dispatchC, contracts.MachineRunning, epoch)
-	h.machines.add("i-2", dispatchC, contracts.MachineRunning, epoch)
+	h.machines.add("i-1", dispatchC, contracts.MachineStopped, epoch)
+	h.machines.add("i-2", dispatchC, contracts.MachineStopped, epoch)
 	h.machines.takeCalls()
 	h.tick()
 	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-1", "delete i-1"})
@@ -453,9 +451,9 @@ func TestAStrayWhoseDeleteFailsGetsOneLogRead(t *testing.T) {
 	}
 }
 
-// TestAStrayWhoseWriteFailsGetsOnePostAfterTheDelete deletes a stray whose dispatch
-// ended once, with no entry, when the write of the journal fails, and then posts the
-// state that the delete returned, once.
+// TestAStrayWhoseWriteFailsGetsOnePostAfterTheDelete deletes a stopped stray once,
+// with no entry, when the write of the journal fails, and then posts the state that
+// the delete returned, once.
 func TestAStrayWhoseWriteFailsGetsOnePostAfterTheDelete(t *testing.T) {
 	for _, c := range []struct {
 		name      string
@@ -471,15 +469,14 @@ func TestAStrayWhoseWriteFailsGetsOnePostAfterTheDelete(t *testing.T) {
 			h := newHarness(t)
 			h.machines.lingering = c.lingering
 			h.machines.setDeleteErr(c.deleteErr)
-			h.apiary.setDispatched(dispatchC, loop.ErrGone)
 			failing := &setFailure{}
 			failing.setFail(true)
 			h.wrap = func(j loop.Journal) loop.Journal { failing.Journal = j; return failing }
 			h.start()
-			h.machines.add("i-s", dispatchC, contracts.MachineRunning, epoch)
+			h.machines.add("i-s", dispatchC, contracts.MachineStopped, epoch)
 			h.machines.takeCalls()
 			h.tick()
-			equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s"), "machine-log " + dispatchC + " false", "machine-end " + dispatchC + " " + c.state})
+			equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchC + " false", "machine-end " + dispatchC + " " + c.state})
 			equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
 			equal(t, "the journal", h.entries(), nil)
 			if n := len(h.find("writing the journal failed")); n != 1 {
@@ -492,23 +489,22 @@ func TestAStrayWhoseWriteFailsGetsOnePostAfterTheDelete(t *testing.T) {
 	}
 }
 
-// TestAPendingStrayIsDeletedUntilGone keeps the machine of a stray whose dispatch
-// ended, whose journal write failed and whose delete did not return gone. Each watch deletes it again, with no read
-// of its log, also after the list leaves it out, until the delete returns gone. Then
-// gone is posted.
+// TestAPendingStrayIsDeletedUntilGone keeps the machine of a stopped stray whose
+// journal write failed and whose delete did not return gone. Each watch deletes it
+// again, with no read of its log, also after the list leaves it out, until the delete
+// returns gone. Then gone is posted.
 func TestAPendingStrayIsDeletedUntilGone(t *testing.T) {
 	t.Run("deleting, then out of the list", func(t *testing.T) {
 		h := newHarness(t)
 		h.machines.lingering = true
-		h.apiary.setDispatched(dispatchC, loop.ErrGone)
 		failing := &setFailure{}
 		failing.setFail(true)
 		h.wrap = func(j loop.Journal) loop.Journal { failing.Journal = j; return failing }
 		h.start()
-		h.machines.add("i-s", dispatchC, contracts.MachineRunning, epoch)
+		h.machines.add("i-s", dispatchC, contracts.MachineStopped, epoch)
 		h.machines.takeCalls()
 		h.tick()
-		equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s"), "machine-log " + dispatchC + " false", "machine-end " + dispatchC + " deleting"})
+		equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchC + " false", "machine-end " + dispatchC + " deleting"})
 		equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
 		// The vendor's list leaves out a machine once it is terminated.
 		h.machines.drop("i-s")
@@ -526,15 +522,14 @@ func TestAPendingStrayIsDeletedUntilGone(t *testing.T) {
 	t.Run("a failed delete", func(t *testing.T) {
 		h := newHarness(t)
 		h.machines.setDeleteErr(deleteFailure, deleteFailure)
-		h.apiary.setDispatched(dispatchC, loop.ErrGone)
 		failing := &setFailure{}
 		failing.setFail(true)
 		h.wrap = func(j loop.Journal) loop.Journal { failing.Journal = j; return failing }
 		h.start()
-		h.machines.add("i-s", dispatchC, contracts.MachineRunning, epoch)
+		h.machines.add("i-s", dispatchC, contracts.MachineStopped, epoch)
 		h.machines.takeCalls()
 		h.tick()
-		equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s"), "machine-log " + dispatchC + " false", "machine-end " + dispatchC + " delete_failed"})
+		equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchC + " false", "machine-end " + dispatchC + " delete_failed"})
 		equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
 		h.tick()
 		equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), nil)
@@ -573,22 +568,21 @@ func TestADeletingStrayWithADispatchIDGetsAnEntry(t *testing.T) {
 	}
 }
 
-// failingStrayGone starts h with a journal whose writes fail and a stray of dispatchC,
-// which ended, whose delete returns gone, while the post of gone returns err. The
+// failingStrayGone starts h with a journal whose writes fail and a stopped stray of
+// dispatchC, whose delete returns gone, while the post of gone returns err. The
 // first watch deletes the stray and posts gone once. The calls of that watch are
 // taken.
 func failingStrayGone(h *harness, err error) {
 	h.t.Helper()
-	h.apiary.setDispatched(dispatchC, loop.ErrGone)
 	failing := &setFailure{}
 	failing.setFail(true)
 	h.wrap = func(j loop.Journal) loop.Journal { failing.Journal = j; return failing }
 	h.apiary.setEnd("gone", err)
 	h.start()
-	h.machines.add("i-s", dispatchC, contracts.MachineRunning, epoch)
+	h.machines.add("i-s", dispatchC, contracts.MachineStopped, epoch)
 	h.machines.takeCalls()
 	h.tick()
-	equal(h.t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s"), "machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone"})
+	equal(h.t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone"})
 	equal(h.t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
 	equal(h.t, "the journal", h.entries(), nil)
 }
@@ -880,7 +874,7 @@ func TestThePauseCoversTheClaimPath(t *testing.T) {
 	h.tick()
 	h.apiary.takeCalls()
 	h.machines.setLingering(false)
-	h.apiary.setDispatched(dispatchB, loop.ErrGone)
+	h.apiary.setDispatched(dispatchB, loop.ErrLeaseExpired)
 	h.claim(newClaim(dispatchB))
 	equal(t, "the journal", h.entries(), []journal.Entry{deleting(dispatchA, "i-a"), typed(ended(dispatchB, machineID(1)))})
 	if calls := h.apiary.takeCalls(); slices.Contains(calls, "machine-end "+dispatchB+" gone") {
@@ -986,9 +980,8 @@ func TestARemovalEndsTheCount(t *testing.T) {
 	// list grace.
 	h.clock.Advance(loop.ListGrace)
 	h.clock.waitPending(t, loop.WatchInterval)
-	h.machines.add("i-again", dispatchA, contracts.MachineRunning, epoch)
-	h.apiary.setDispatched(dispatchA, loop.ErrGone)
-	expectFailingDeleteFailed(h, strayDispatched(dispatchA, "i-again"))
+	h.machines.add("i-again", dispatchA, contracts.MachineStopped, epoch)
+	expectFailingDeleteFailed(h)
 	if err := h.stop(); err != nil {
 		t.Error(err)
 	}
