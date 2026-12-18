@@ -109,8 +109,9 @@ The changes to Hive that no release contains yet, in the shape of
 - After the steps file, the machine's start script starts a background job that waits
   up to 3 minutes for the boot to finish, then prints the output of
   `systemd-analyze critical-chain` with the engine hook's unit to the console, with a
-  time limit of 5 seconds. `qory run` does not wait for the job. When a tool is missing, the boot does
-  not finish in time, or a command fails, the job prints nothing.
+  time limit of 5 seconds. `qory run` does not wait for the job. When a tool is
+  missing, the boot does not finish in time, or a command fails, the job prints
+  nothing.
 
 ### Changed
 
@@ -245,13 +246,15 @@ The changes to Hive that no release contains yet, in the shape of
   qory-machine.service for the cause", and that journal is gone once the machine is
   deleted. After, it reads "Read the status lines of qory run above this line in the
   machine log for the cause".
-- When `docker.service` fails to start, the start script prints the last 20 lines of
-  its journal from this boot before its failure line, so the machine log contains
-  them. In those lines, the engine proxy password is replaced by `[hidden]`, and a line
-  that contains `qak_`, `qrk_` or `qecr_` is left out. Before, the failure line read
-  "Read the journal of docker.service for the cause", and that journal is gone once the
-  machine is deleted. After, it reads "Read the lines of docker.service above this line
-  in the machine log for the cause".
+- When the engine fails to start, the start script prints the last 20 lines of the
+  engine's log from the engine hook before its failure line, so the machine log
+  contains them. For Docker, they are the last 20 lines of the journal of
+  `docker.service` from this boot. In those lines, the engine proxy password is
+  replaced by `[hidden]`, and a line that contains `qak_`, `qrk_` or `qecr_` is left
+  out. Before, the failure line read "Read the journal of docker.service for the
+  cause", and that journal is gone once the machine is deleted. After, it reads "Read
+  the engine's log lines above this line in the machine log for the cause.
+  /usr/local/libexec/qory/qory-machine-engine start failed."
 - The documents of `make` and `list` between the provisioner and the machine adapter
   have the member `dispatch_id` where they had `key`, as in `contracts/machines/v1` of
   qoryai/integrations. The AWS EC2 adapter tags each machine and its volume with
@@ -344,6 +347,16 @@ The changes to Hive that no release contains yet, in the shape of
   the start script prints "Install the start-data unit for this machine's vendor.
   /run/qory-machine-start/start-data does not exist or is empty." and powers the
   machine off.
+- In every machine image, install `machine/qory-machine-engine-docker` as
+  `/usr/local/libexec/qory/qory-machine-engine`, mode 0755, and
+  `machine/qory-machine-engine-docker.conf` as
+  `/etc/systemd/system/qory-machine.service.d/engine.conf`, mode 0644, from the same
+  hive revision as the start script, as the README section "The machine image" lists.
+  Without the hook, the start script prints "Install the engine hook at
+  /usr/local/libexec/qory/qory-machine-engine as a regular file. The path is missing, a
+  symbolic link or not a regular file." and powers the machine off. Without
+  `engine.conf`, Docker can start before the start script writes its configuration,
+  and then runs without the engine proxy.
 - Build the machine image with a qory that writes its status and error lines to the
   descriptor in `QORY_STATUS_FD`. With an earlier qory, the console and the machine log
   contain no line of qory run, and qory run's errors are only in the machine's journal,

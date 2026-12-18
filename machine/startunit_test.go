@@ -1700,10 +1700,10 @@ func hookLines(log []string) []string {
 // prepare with the password on stdin, READY, then start, and log only after a failed
 // start. The step of the engine has the hook's name, of 1 to 30 letters, digits and
 // spaces; any other name fails the start before prepare. The critical chain is that of
-// the hook's unit; a unit of another form fails the start before prepare. A failed prepare prints the
-// hook's line and no other. After a failed start, the lines of log reach stderr with
-// the password replaced and without the lines that look like a secret, before the
-// failure line.
+// the hook's unit; a unit of another form fails the start before prepare. A failed
+// prepare prints the hook's line and no other. After a failed start, the lines of log
+// reach stderr with the password replaced and without the lines that look like a
+// secret, before the failure line.
 func TestStartUnitEngineHook(t *testing.T) {
 	sh := bash(t)
 	path := commands(t, sh)

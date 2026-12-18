@@ -682,9 +682,9 @@ in the folder that it links to.
 After the steps file, the start unit starts a background job, and `qory run` does not
 wait for it. The job waits up to 3 minutes for the boot to finish, with
 `systemctl is-system-running --wait`, then prints the output of
-`systemd-analyze critical-chain` with the engine hook's unit to the console, with a time
-limit of 5 seconds. When `timeout` or `systemd-analyze` is not on `PATH`, the boot does not finish
-in time, or a command fails, the job prints nothing.
+`systemd-analyze critical-chain` with the engine hook's unit to the console, with a
+time limit of 5 seconds. When `timeout` or `systemd-analyze` is not on `PATH`, the boot
+does not finish in time, or a command fails, the job prints nothing.
 
 After `qory run` exits, the start unit waits 90 seconds before it powers the machine
 off. Once the dispatch has ended, the provisioner waits until the machine stops, at
