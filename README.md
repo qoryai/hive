@@ -592,7 +592,7 @@ Each writer follows this rule:
   `Before=qory-machine.service`.
 
 `blocked-addresses` has one IPv4 or IPv6 address per line, at most 16 lines, and no
-blank or repeated line. It lists the addresses of the vendor's instance metadata
+blank line. It lists the addresses of the vendor's instance metadata
 service. The start-data unit for EC2 writes these two lines:
 
 ```
@@ -614,9 +614,9 @@ or empty, it prints "Install the start-data unit for this machine's vendor.
 `blocked-addresses` is missing or empty, it prints "Install the start-data unit and
 qory-machine-start from one hive revision.
 /run/qory-machine-start/blocked-addresses does not exist or is empty." It also fails on
-a `blocked-addresses` file with a line that is not an address, with more than 16 lines,
-or with a repeated line. Each failure powers the machine off. The start unit deletes
-each file after the read. A failed start-data unit for EC2 powers the machine off.
+a `blocked-addresses` file with a line that is not an address, or with more than 16
+lines. Each failure powers the machine off. The start unit deletes each file after the
+read. A failed start-data unit for EC2 powers the machine off.
 
 Just before `qory run`, the start unit writes the steps of the machine's start to
 `/var/lib/qory-machine/steps.jsonl`, owner root, mode 0644, and passes the file to
