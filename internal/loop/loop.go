@@ -343,7 +343,7 @@ type loop struct {
 	// lastLogs is the last log with text that a watch read from each machine id while
 	// the machine ran, as [loop.keepLog] reads it. An id leaves at each setLogged, and
 	// at the end of a watch when neither a journal entry nor a stray of that watch has
-	// it.
+	// it. A restart loses the copies.
 	lastLogs map[string]contracts.MachinesLogAnswer
 	// sentEnd is the last machine-end state done for each entry, so that a state goes
 	// out once per change, or [machineEndStopped]. A restart starts with no record and

@@ -464,14 +464,15 @@ func (h *Handler) List(ctx context.Context, _ string, req contracts.MachinesList
 }
 
 // listState maps an EC2 instance state to the state of a list answer. It returns false
-// for terminated and for a state that EC2 does not document.
+// for terminated and for a state that EC2 does not document. Stopping counts as
+// stopped: the run is over, and a console read may return only the boot's output.
 func listState(s string) (string, bool) {
 	switch s {
 	case machine.StatePending:
 		return contracts.MachineStarting, true
-	case machine.StateRunning, machine.StateStopping:
+	case machine.StateRunning:
 		return contracts.MachineRunning, true
-	case machine.StateStopped:
+	case machine.StateStopping, machine.StateStopped:
 		return contracts.MachineStopped, true
 	case machine.StateShuttingDown:
 		return contracts.MachineDeleting, true

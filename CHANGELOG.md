@@ -304,8 +304,10 @@ The changes to Hive that no release contains yet, in the shape of
 
 ### Fixed
 
-- The machine log contains the end of the run. The provisioner reads it while the
-  machine runs, and no longer uses the console output that EC2 keeps from the boot.
+- The provisioner reads the machine log while the machine runs, and uploads the last
+  read with text, so the log contains the end of the run. It reads a stopped machine,
+  whose log EC2 may return only from the boot, only when no such read exists. The EC2
+  adapter lists a stopping instance as stopped.
 - The start unit waits 90 seconds after `qory run` exits before it powers the machine
   off. After a dispatch ends, the provisioner waits until the machine stops, at most 3
   minutes, before it uploads the machine log and deletes the machine, so the log shows

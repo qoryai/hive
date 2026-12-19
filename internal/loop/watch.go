@@ -439,8 +439,8 @@ func (l *loop) takeBack(ctx context.Context, m contracts.Machine) bool {
 // fails. Unless gone is done, the dispatch id becomes a pending stray, as
 // [loop.watchPending] describes. Any other dispatch id has no dispatch, so it gets one
 // delete and no machine-end, and the next watch finds the machine again if it is still
-// listed and not deleting. While [loop.uploadLog] reads the log again at the next
-// watch, cleanUpStray deletes nothing, sends no machine-end and writes no entry.
+// listed and not deleting. While [loop.uploadLog] reads or uploads the log again at the
+// next watch, cleanUpStray deletes nothing, sends no machine-end and writes no entry.
 func (l *loop) cleanUpStray(ctx context.Context, m contracts.Machine) bool {
 	attrs := []any{slog.String("dispatch_id", m.DispatchID), slog.String("machine_id", m.ID)}
 	if m.State == contracts.MachineDeleting {
@@ -795,9 +795,9 @@ func (l *loop) hasLaterLog(machineID string) bool {
 // pruneLogCounts drops the counts of empty reads and failed uploads, the times of
 // [loop.waitsForStop] and the copies of lastLogs, of each machine id that neither has
 // a journal entry nor is in acted, the machine ids that the stray loop acted on in
-// this watch: a stray that is deleting or no longer listed. It reads the journal under l.mu, so a count or time
-// that the claim path adds after its journal write is kept. No code holds l.mu while
-// it calls the journal.
+// this watch: a stray that is deleting or no longer listed. It reads the journal under
+// l.mu, so a count or time that the claim path adds after its journal write is kept.
+// No code holds l.mu while it calls the journal.
 func (l *loop) pruneLogCounts(acted map[string]bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

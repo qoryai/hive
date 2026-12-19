@@ -697,10 +697,11 @@ does not finish in time, or a command fails, the job prints nothing.
 
 After `qory run` exits, the start unit waits 90 seconds before it powers the machine
 off. The provisioner reads the console every 60 seconds while the machine runs. Once
-the dispatch has ended, the provisioner waits until the machine stops, at most 3
-minutes, and then uploads the last console output it read and deletes the machine.
-After a stop, EC2 can return only the console output from the boot, so the
-provisioner reads the console of a stopped machine only when no earlier read had text.
+the dispatch has ended, the provisioner waits until the machine is stopping or
+stopped, at most 3 minutes, and then uploads the last console output with text that
+it read since the provisioner started, and deletes the machine. After a stop, EC2 can
+return only the console output from the boot, so the provisioner reads the console of
+a stopping or stopped machine only when it has no such read.
 
 The machine image may contain the file `/etc/qory/run-code-lines`. It sets where
 the machine gets its images and the runtime from: the registry, reached through the
