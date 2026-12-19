@@ -1,5 +1,6 @@
 // Package machine_test has the tests of the machine's start unit, qory-machine.service
-// and the script qory-machine-start, and of the start-data unit for EC2,
+// and the script qory-machine-start, of the swap unit, qory-machine-swap.service and the
+// script qory-machine-swap, and of the start-data unit for EC2,
 // qory-machine-data-aws-ec2.service and the script qory-machine-data-aws-ec2. The tests
 // run each script under a temporary root folder, with stubs in place of every command
 // that changes the computer.
@@ -2045,6 +2046,8 @@ func TestStartUnitFiles(t *testing.T) {
 			t.Errorf("%s has mode %v, want an executable", name, got)
 		}
 	}
+	files["qory-machine-swap.service"] = read(t, "qory-machine-swap.service")
+	files["qory-machine-swap"] = read(t, "qory-machine-swap")
 	// An absolute command path would bypass the stubs on PATH.
 	absolute := regexp.MustCompile(`(^|[\s;|&(])/(usr/)?s?bin/`)
 	forbidden := regexp.MustCompile(`set -x|set -o xtrace`)
