@@ -17,29 +17,31 @@
 //     release after a make returns 204 or 409 lease_expired, it then uploads the
 //     make's error as the dispatch's machine log.
 //   - The watch lists the pool's machines every 60 seconds. It sends dispatched again
-//     for each machine, and it cleans up each machine that stopped, or that ran
-//     longer than its lifetime and 15 minutes. A machine whose dispatch ended is
-//     cleaned up once it stops, or [StopWait] after the end, whichever comes first.
-//     It also cleans up a machine that is deleting, or that is still not listed 5
-//     minutes after its make, with no read of its log. It adopts the listed machine
-//     of a claimed entry that stays because its release did not return 204. For each
-//     listed machine that has no journal entry and a dispatch_id in the shape of a
-//     dispatch id, it sends dispatched and, on 204, takes the machine back with a
-//     journal entry. It cleans up every other listed machine that has no journal
-//     entry.
+//     for each machine, and reads the log of each one that runs. It cleans up each
+//     machine that stopped, or that ran longer than its lifetime and 15 minutes. A
+//     machine whose dispatch ended is cleaned up once it stops, or [StopWait] after
+//     the end, whichever comes first. It also cleans up a machine that is deleting, or
+//     that is still not listed 5 minutes after its make, with no read of its log. It
+//     adopts the listed machine of a claimed entry that stays because its release did
+//     not return 204. For each listed machine that has no journal entry and a
+//     dispatch_id in the shape of a dispatch id, it reads the machine's log, sends
+//     dispatched and, on 204, takes the machine back with a journal entry. It cleans
+//     up every other listed machine that has no journal entry.
 //
-// To clean up a machine, the loop reads the machine's log through the adapter,
-// uploads it to Qory Apiary, deletes the machine and sends machine-end, which tells
-// Qory Apiary how the removal went. Each step runs after a failure of the step before
-// it. When the delete returns gone, the loop sends gone and removes the journal entry.
-// Otherwise the entry moves to the phase deleting, and each watch cleans up the machine
-// again. A log read that failed runs again only until a delete is accepted. When the
-// post of gone fails, the entry moves to the phase ended, and the watch sends gone
-// again until Qory Apiary accepts it, with waits up to [GoneRetryMax]. A claimed
-// entry that never had a listed machine gets gone with no delete once its lifetime
-// and 15 minutes have passed. Each post of machine-end is one try, the first failure
-// pauses the posts until the next watch, and a deleting or delete_failed that keeps
-// failing stops at [MachineEndLimit].
+// To clean up a machine, the loop uploads the machine's log to Qory Apiary, deletes the
+// machine and sends machine-end, which tells Qory Apiary how the removal went. The log
+// is the last one with text that a watch read while the machine ran. After a stop, a
+// vendor can return only the console output from the boot, so the loop reads the log
+// of a stopped machine only when no watch read one with text. Each step runs after a
+// failure of the step before it. When the delete returns gone, the loop sends gone and
+// removes the journal entry. Otherwise the entry moves to the phase deleting, and each
+// watch cleans up the machine again. A log read that failed runs again only until a
+// delete is accepted. When the post of gone fails, the entry moves to the phase ended,
+// and the watch sends gone again until Qory Apiary accepts it, with waits up to
+// [GoneRetryMax]. A claimed entry that never had a listed machine gets gone with no
+// delete once its lifetime and 15 minutes have passed. Each post of machine-end is one
+// try, the first failure pauses the posts until the next watch, and a deleting or
+// delete_failed that keeps failing stops at [MachineEndLimit].
 //
 // When the context ends, the claim path stops claiming. A claim that has no make yet
 // is released, and a make in flight finishes and its machine is recorded. The loop
@@ -106,8 +108,8 @@ const (
 	LogUploads = 3
 	// StopWait is the longest time that a machine stays after its dispatch ended,
 	// counted from the first dispatched that returned 410 gone. The machine stays
-	// until it stops, so that its log shows the end of the run: the machine powers
-	// off 90 seconds after the run exits. A restart starts the count again.
+	// until it stops, so that a watch reads its log after the end of the run: the
+	// machine powers off 90 seconds after the run exits. A restart starts the count again.
 	StopWait = 3 * time.Minute
 	// releaseTimeout bounds a release, and the upload of a make's error after it.
 	// Both run also after the context ends.
@@ -270,6 +272,7 @@ func Run(ctx context.Context, cfg Config) error {
 		emptyLogs:  map[string]int{},
 		failedLogs: map[string]int{},
 		runEnds:    map[string]time.Time{},
+		lastLogs:   map[string]contracts.MachinesLogAnswer{},
 		sentEnd:    map[string]string{},
 		failedEnd:  map[string]endFailure{},
 		made:       map[string]time.Time{},
@@ -337,6 +340,11 @@ type loop struct {
 	// machine id, which counts [StopWait]. An id leaves at the end of a watch when
 	// neither a journal entry nor a stray of that watch has it.
 	runEnds map[string]time.Time
+	// lastLogs is the last log with text that a watch read from each machine id while
+	// the machine ran, as [loop.keepLog] reads it. An id leaves at each setLogged, and
+	// at the end of a watch when neither a journal entry nor a stray of that watch has
+	// it.
+	lastLogs map[string]contracts.MachinesLogAnswer
 	// sentEnd is the last machine-end state done for each entry, so that a state goes
 	// out once per change, or [machineEndStopped]. A restart starts with no record and
 	// sends the state once more.

@@ -696,8 +696,11 @@ time limit of 5 seconds. When `timeout` or `systemd-analyze` is not on `PATH`, t
 does not finish in time, or a command fails, the job prints nothing.
 
 After `qory run` exits, the start unit waits 90 seconds before it powers the machine
-off. Once the dispatch has ended, the provisioner waits until the machine stops, at
-most 3 minutes, and then reads the console and deletes the machine.
+off. The provisioner reads the console every 60 seconds while the machine runs. Once
+the dispatch has ended, the provisioner waits until the machine stops, at most 3
+minutes, and then uploads the last console output it read and deletes the machine.
+After a stop, EC2 can return only the console output from the boot, so the
+provisioner reads the console of a stopped machine only when no earlier read had text.
 
 The machine image may contain the file `/etc/qory/run-code-lines`. It sets where
 the machine gets its images and the runtime from: the registry, reached through the
