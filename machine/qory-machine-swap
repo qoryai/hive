@@ -1,0 +1,39 @@
+#!/bin/bash
+# qory-machine-swap: the script of the swap unit, run as root by qory-machine-swap.service
+# at boot, once, before qory-machine.service. A project's build beside its dev server can
+# use more memory than the machine has, so the script turns on a 4 GiB swap file,
+# /swapfile. It does nothing when swap is already on.
+#
+# It makes the file with fallocate, and again with dd when fallocate fails or swapon
+# refuses the file. On success, it prints one line to stdout. On a failure, it removes
+# the file, prints one line to stderr and exits with 0, so the machine starts without
+# swap. The tools write their errors to stderr, so the machine log shows the cause.
+#
+# The machine image must contain bash, chmod, dd, fallocate, mkswap, rm and swapon.
+#
+# QORY_MACHINE_ROOT, when set, is a folder that the swap file is placed under. The tests
+# set it; qory-machine-swap.service leaves it unset.
+
+# No -e: every failure leads to the line on stderr and exit 0.
+set -uo pipefail
+
+file=${QORY_MACHINE_ROOT:-}/swapfile
+
+if [[ -n $(swapon --show --noheadings) ]]; then
+	exit 0
+fi
+
+# on sets the file's mode, writes the swap header to it and turns it on.
+on() {
+	chmod 0600 "$file" && mkswap "$file" >/dev/null && swapon "$file"
+}
+
+rm -f "$file"
+if (fallocate -l 4G "$file" && on) ||
+	(rm -f "$file" && dd if=/dev/zero of="$file" bs=1M count=4096 status=none && on); then
+	printf '%s\n' "qory-machine-swap: 4 GiB of swap at $file"
+else
+	rm -f "$file"
+	printf '%s\n' "qory-machine-swap: no swap, making $file failed." >&2
+fi
+exit 0
