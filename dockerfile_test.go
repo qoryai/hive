@@ -41,7 +41,7 @@ func stages(t *testing.T) []stage {
 // and the EC2 machine adapter for the image's platform, so one build makes the images
 // of linux/amd64 and linux/arm64. The image, the last stage, is on the pinned
 // distroless base, contains the adapter at /usr/local/bin/qory-machines-aws-ec2 and
-// the machine's start unit, Docker engine hook and EC2 start-data unit at
+// the machine's start unit, Docker engine hook, swap unit and EC2 start-data unit at
 // /usr/share/qory-provisioner/machine/, runs as 65532:65532, keeps its state directory
 // in a volume, turns off IMDSv1 for an AWS SDK, and runs qory-provisioner serve.
 func TestDockerfileBuildsBothPrograms(t *testing.T) {
@@ -79,6 +79,8 @@ func TestDockerfileBuildsBothPrograms(t *testing.T) {
 			"COPY --chmod=0755 machine/qory-machine-start /usr/share/qory-provisioner/machine/qory-machine-start",
 			"COPY --chmod=0755 machine/qory-machine-engine-docker /usr/share/qory-provisioner/machine/qory-machine-engine-docker",
 			"COPY --chmod=0644 machine/qory-machine-engine-docker.conf /usr/share/qory-provisioner/machine/qory-machine-engine-docker.conf",
+			"COPY --chmod=0644 machine/qory-machine-swap.service /usr/share/qory-provisioner/machine/qory-machine-swap.service",
+			"COPY --chmod=0755 machine/qory-machine-swap /usr/share/qory-provisioner/machine/qory-machine-swap",
 			"COPY --chmod=0644 machine/qory-machine-data-aws-ec2.service /usr/share/qory-provisioner/machine/qory-machine-data-aws-ec2.service",
 			"COPY --chmod=0755 machine/qory-machine-data-aws-ec2 /usr/share/qory-provisioner/machine/qory-machine-data-aws-ec2",
 			"COPY --from=build --chown=65532:65532 /out/var/lib/ /var/lib/",

@@ -1,0 +1,24 @@
+# The swap unit of each machine that the provisioner makes. It runs
+# /usr/local/libexec/qory/qory-machine-swap as root at boot, once, before
+# qory-machine.service. The script turns on a 4 GiB swap file, /swapfile, unless swap is
+# already on. When the script fails, the machine starts without swap.
+#
+# Install it as /etc/systemd/system/qory-machine-swap.service, mode 0644, and enable it,
+# in a machine image.
+
+[Unit]
+Description=Turn on a 4 GiB swap file
+Before=qory-machine.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/qory/qory-machine-swap
+# The script's result line and failure line go to the console as well as the journal,
+# so the machine log contains them.
+StandardOutput=journal+console
+StandardError=journal+console
+# dd writes 4 GiB when fallocate fails, which can take minutes on a slow disk.
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

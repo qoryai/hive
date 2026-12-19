@@ -562,7 +562,7 @@ characters, and writes the digest in the run's summary.
 
 ## The machine image
 
-Each machine that the provisioner makes boots from a machine image. The image needs two
+Each machine that the provisioner makes boots from a machine image. The image needs three
 systemd units and the engine hook for its container engine. Their files are in
 `machine/` in this repository, and in `/usr/share/qory-provisioner/machine/` in the
 provisioner image.
@@ -581,16 +581,21 @@ provisioner image.
    Install both from the same hive revision as the start unit. Without the hook, every
    machine powers off. Without `engine.conf`, Docker can start before the start unit
    writes its configuration, and then runs without the engine proxy, with no error.
-3. Install the start-data unit for the image's vendor. On EC2, it reads the start data
+3. Install the swap unit, which turns on a 4 GiB swap file, `/swapfile`, at boot unless
+   swap is on. When it fails, the machine starts without swap:
+   - `qory-machine-swap.service` as `/etc/systemd/system/qory-machine-swap.service`,
+     mode 0644;
+   - `qory-machine-swap` as `/usr/local/libexec/qory/qory-machine-swap`, mode 0755.
+4. Install the start-data unit for the image's vendor. On EC2, it reads the start data
    from the user data:
    - `qory-machine-data-aws-ec2.service` as
      `/etc/systemd/system/qory-machine-data-aws-ec2.service`, mode 0644;
    - `qory-machine-data-aws-ec2` as `/usr/local/libexec/qory/qory-machine-data-aws-ec2`,
      mode 0755.
-4. Enable both units:
+5. Enable the three units:
 
    ```
-   systemctl enable qory-machine.service qory-machine-data-aws-ec2.service
+   systemctl enable qory-machine.service qory-machine-swap.service qory-machine-data-aws-ec2.service
    ```
 
 The start unit runs the engine hook as root, with one word each time:
