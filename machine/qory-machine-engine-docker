@@ -1,0 +1,84 @@
+#!/bin/bash
+# qory-machine-engine-docker: the engine hook for Docker. A machine image installs it as
+# /usr/local/libexec/qory/qory-machine-engine, and the file
+# qory-machine-engine-docker.conf as /etc/systemd/system/qory-machine.service.d/engine.conf,
+# so docker.service starts after qory-machine.service sends READY. qory-machine-start
+# runs the hook as root, with one word:
+#   name     prints the name of the start step, start Docker.
+#   unit     prints the engine's systemd unit, docker.service.
+#   prepare  reads the engine proxy password, one line on stdin, and writes
+#            /etc/docker/daemon.json, mode 0600, and the folder /etc/docker/certs.d,
+#            owned by the user qory. The new daemon.json keeps every member of the
+#            image's daemon.json and replaces proxies: the Docker daemon pulls through
+#            127.0.0.1:3129 with the user qory and the password.
+#   start    starts docker.service and returns when it is up.
+#   log      prints the last 20 lines of docker.service's journal from this boot.
+#
+# The hook prints nothing that contains the password. The password reaches no command
+# argument and no file except daemon.json. A failed prepare prints one line to stderr
+# that starts with its fix. A failed start prints nothing: qory-machine-start then runs
+# the hook with log and prints the lines, with the password hidden.
+#
+# The machine image must contain jq, journalctl, systemctl and the coreutils chmod,
+# chown, mkdir and rm.
+#
+# QORY_MACHINE_ROOT, when set, is a folder that every path below is placed under. The
+# tests set it; qory-machine-start passes it on.
+
+set -euo pipefail
+umask 077
+export LC_ALL=C
+
+root=${QORY_MACHINE_ROOT:-}
+docker_dir=$root/etc/docker
+daemon_json=$docker_dir/daemon.json
+certs_dir=$docker_dir/certs.d
+
+fail() {
+	printf '%s\n' "$1" >&2
+	exit 1
+}
+
+case ${1:-} in
+name)
+	printf '%s\n' "start Docker"
+	;;
+unit)
+	printf '%s\n' "docker.service"
+	;;
+prepare)
+	IFS= read -r password && [[ -n $password ]] ||
+		fail "Run this hook from qory-machine-start, which sends the engine proxy password on stdin. The hook read no password."
+	mkdir -p -m 0755 "$docker_dir" 2>/dev/null || fail "Check that root can write $docker_dir. Making the folder failed."
+	# The password and the old content reach jq on stdin, in that order.
+	daemon_base=
+	if [[ -e $daemon_json ]]; then
+		{ daemon_base=$(<"$daemon_json"); } 2>/dev/null || fail "Check that root can read $daemon_json. Reading it failed."
+	fi
+	rm -f -- "$daemon_json" 2>/dev/null || fail "Check that root can write $docker_dir. Removing the old $daemon_json failed."
+	: 2>/dev/null >"$daemon_json" || fail "Check that root can write $docker_dir. Writing $daemon_json failed."
+	{ printf '%s\n' "$password"; printf '%s' "$daemon_base"; } | jq -nR '
+		input as $password |
+		([inputs] | join("\n")) as $base |
+		(if ($base | test("\\A\\s*\\z")) then {} else ($base | fromjson) end) |
+		if type != "object" then error("not an object") else . end |
+		.proxies = {
+			"http-proxy": ("http://qory:" + $password + "@127.0.0.1:3129"),
+			"https-proxy": ("http://qory:" + $password + "@127.0.0.1:3129"),
+			"no-proxy": "localhost,127.0.0.1"
+		}' 2>/dev/null >"$daemon_json" ||
+		fail "Make $daemon_json in the machine image one JSON object, or remove it. Writing the engine proxy into it failed."
+	chmod 0600 "$daemon_json" 2>/dev/null || fail "Check that root can write $docker_dir. Setting $daemon_json to mode 0600 failed."
+	mkdir -p -m 0755 "$certs_dir" 2>/dev/null || fail "Check that root can write $docker_dir. Making $certs_dir failed."
+	chown -R qory "$certs_dir" 2>/dev/null || fail "Add the user qory to the machine image. Giving $certs_dir to qory failed."
+	;;
+start)
+	systemctl start docker.service 2>/dev/null
+	;;
+log)
+	journalctl -b -u docker.service -n 20 --no-pager -o cat 2>/dev/null
+	;;
+*)
+	fail "Run this hook with name, unit, prepare, start or log. The first argument is another word."
+	;;
+esac
