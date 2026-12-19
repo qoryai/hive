@@ -328,6 +328,9 @@ The changes to Hive that no release contains yet, in the shape of
   the start script prints "Install the start-data unit for this machine's vendor.
   /run/qory-machine-start/start-data does not exist or is empty." and powers the
   machine off.
+- In a machine image, install and enable `qory-machine-swap.service` and its script, as
+  the README section "The machine image" lists. Without it, the machine runs without
+  swap.
 - Build the machine image with a qory that writes its status and error lines to the
   descriptor in `QORY_STATUS_FD`. With an earlier qory, the console and the machine log
   contain no line of qory run, and qory run's errors are only in the machine's journal,
