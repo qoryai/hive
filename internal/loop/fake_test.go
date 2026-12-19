@@ -460,6 +460,13 @@ func (m *fakeMachines) setDeleteErr(errs ...error) {
 	m.deleteErr = errs
 }
 
+// setLogAnswers sets the results of the next reads of the log.
+func (m *fakeMachines) setLogAnswers(answers ...logAnswer) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.logAnswers = answers
+}
+
 // setLingering sets whether delete leaves the machine in the list.
 func (m *fakeMachines) setLingering(lingering bool) {
 	m.mu.Lock()

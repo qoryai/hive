@@ -1276,7 +1276,7 @@ func TestList(t *testing.T) {
 	want := `{"machines":[` +
 		`{"id":"i-0000000000000000a","dispatch_id":"dp_000000000000000a","state":"starting",` + started + `},` +
 		`{"id":"i-0000000000000000b","dispatch_id":"dp_000000000000000b","state":"running",` + started + `},` +
-		`{"id":"i-0000000000000000c","dispatch_id":"dp_000000000000000c","state":"running",` + started + `},` +
+		`{"id":"i-0000000000000000c","dispatch_id":"dp_000000000000000c","state":"stopped",` + started + `},` +
 		`{"id":"i-0000000000000000d","dispatch_id":"dp_000000000000000d","state":"stopped",` + started + `},` +
 		`{"id":"i-0000000000000000e","dispatch_id":"dp_000000000000000e","state":"deleting",` + started + `}]}` + "\n"
 	if out != want {

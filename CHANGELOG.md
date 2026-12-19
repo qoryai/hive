@@ -304,14 +304,18 @@ The changes to Hive that no release contains yet, in the shape of
 
 ### Fixed
 
+- The provisioner reads the machine log while the machine runs, and uploads the last
+  read with text, so the log contains the end of the run. It reads a stopped machine,
+  whose log EC2 may return only from the boot, only when no such read exists. The EC2
+  adapter lists a stopping instance as stopped.
 - The start unit waits 90 seconds after `qory run` exits before it powers the machine
   off. After a dispatch ends, the provisioner waits until the machine stops, at most 3
-  minutes, before it reads the machine log and deletes the machine, so the log shows
+  minutes, before it uploads the machine log and deletes the machine, so the log shows
   the end of the run.
 - A machine log that EC2 or the adapter cut is uploaded as truncated.
 - An empty machine log is read again at the next 2 watches before the machine is deleted.
-- When the upload of a machine log fails, the machine stays, and the next 2 watches read
-  and upload the log again before the machine is deleted. Before, the provisioner deleted
+- When the upload of a machine log fails, the machine stays, and the next 2 watches
+  upload the log again before the machine is deleted. Before, the provisioner deleted
   the machine after one failed upload, and the log was lost.
 - The EC2 adapter reads the console again without `Latest` when the latest output is empty.
 - Build with Go 1.27.4, which fixes GO-2026-6859 in the standard library: an HTTP/1
