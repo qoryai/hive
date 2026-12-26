@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -91,9 +90,6 @@ var (
 	// settings.
 	digestShape = regexp.MustCompile(`^.+@sha256:[0-9a-f]{64}$`)
 	archShape   = regexp.MustCompile(`^(amd64|arm64)$`)
-	// wholeNumber is a JSON number with no sign, fraction or exponent, of at most 9
-	// digits.
-	wholeNumber = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})$`)
 )
 
 // The most characters of an image and of a name of Kubernetes, and the most bytes of a
@@ -238,33 +234,17 @@ func absolute(raw jsontext.Value) (string, bool) {
 }
 
 // largest reads the member largest_machine: an object with exactly its three members,
-// each within the bounds of a machine spec in the provisioner contract.
+// each within the bounds of a machine spec in the provisioner contract. A member that is
+// missing is 0, below its bound.
 func largest(raw jsontext.Value) (contracts.MachineSpec, bool) {
-	var m map[string]jsontext.Value
-	if raw.Kind() != '{' || jsonv2.Unmarshal(raw, &m) != nil || len(m) != 3 {
-		return contracts.MachineSpec{}, false
+	var m struct {
+		VCPUs     int `json:"vcpus"`
+		MemoryMiB int `json:"memory_mib"`
+		DiskGiB   int `json:"disk_gib"`
 	}
-	var spec contracts.MachineSpec
-	for _, b := range []struct {
-		name      string
-		low, high int
-		field     *int
-	}{
-		{"vcpus", 1, 1024, &spec.VCPUs},
-		{"memory_mib", 512, 8388608, &spec.MemoryMiB},
-		{"disk_gib", 1, 65536, &spec.DiskGiB},
-	} {
-		v := m[b.name]
-		if v.Kind() != '0' || !wholeNumber.Match(v) {
-			return contracts.MachineSpec{}, false
-		}
-		n, err := strconv.Atoi(string(v))
-		if err != nil || n < b.low || n > b.high {
-			return contracts.MachineSpec{}, false
-		}
-		*b.field = n
-	}
-	return spec, true
+	err := jsonv2.Unmarshal(raw, &m, jsonv2.RejectUnknownMembers(true))
+	return contracts.MachineSpec{VCPUs: m.VCPUs, MemoryMiB: m.MemoryMiB, DiskGiB: m.DiskGiB}, err == nil &&
+		m.VCPUs >= 1 && m.VCPUs <= 1024 && m.MemoryMiB >= 512 && m.MemoryMiB <= 8388608 && m.DiskGiB >= 1 && m.DiskGiB <= 65536
 }
 
 // defect returns a failure of the kind defect with message.

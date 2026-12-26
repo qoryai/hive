@@ -256,8 +256,6 @@ type callError struct {
 	code int
 	// reason is Kubernetes' word for the failure, such as AlreadyExists, or "".
 	reason string
-	// unsure is whether the API may have done what the request says.
-	unsure bool
 }
 
 func (e *callError) Error() string { return e.failure.Message }
@@ -275,7 +273,6 @@ func failedWith(err error, reason string) bool {
 const (
 	reasonExists   = "AlreadyExists"
 	reasonNotFound = "NotFound"
-	reasonConflict = "Conflict"
 )
 
 // maxStatus is the most bytes that the adapter reads of an answer to a failed request.
@@ -294,7 +291,7 @@ func (c *client) send(ctx context.Context, r call, body any, read func(io.Reader
 	if body != nil {
 		var err error
 		if b, err = jsonv2.Marshal(body); err != nil {
-			return c.broken(r, errors.New("the request cannot be written as JSON"), false)
+			return c.broken(r, errors.New("the request cannot be written as JSON"))
 		}
 	}
 	address := c.base + r.path
@@ -303,7 +300,7 @@ func (c *client) send(ctx context.Context, r call, body any, read func(io.Reader
 	}
 	req, err := http.NewRequestWithContext(ctx, r.method, address, bytes.NewReader(b))
 	if err != nil {
-		return c.broken(r, errors.New("the API's address is not valid"), false)
+		return c.broken(r, errors.New("the API's address is not valid"))
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json, */*")
@@ -313,14 +310,14 @@ func (c *client) send(ctx context.Context, r call, body any, read func(io.Reader
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return c.broken(r, err, true)
+		return c.broken(r, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		return c.refused(r, res)
 	}
 	if err := read(res.Body); err != nil {
-		return c.broken(r, err, true)
+		return c.broken(r, err)
 	}
 	return nil
 }
@@ -383,13 +380,11 @@ func (c *client) refused(r call, res *http.Response) error {
 	case code == http.StatusConflict || code == http.StatusTooManyRequests || code >= 500:
 		kind, fix = contracts.FailureRetry, "Check the Kubernetes API if this repeats"
 	}
-	return &callError{code: code, reason: st.Reason, unsure: code >= 500,
-		failure: adapterio.Failure{Kind: kind, Message: c.message(fix, r, shown)}}
+	return &callError{code: code, reason: st.Reason, failure: adapterio.Failure{Kind: kind, Message: c.message(fix, r, shown)}}
 }
 
-// broken is the error of a request with no complete answer, for the cause err. sent is
-// whether the request may have left.
-func (c *client) broken(r call, err error, sent bool) error {
+// broken is the error of a request with no complete answer, for the cause err.
+func (c *client) broken(r call, err error) error {
 	var address *url.Error
 	if errors.As(err, &address) {
 		err = address.Err
@@ -402,10 +397,6 @@ func (c *client) broken(r call, err error, sent bool) error {
 		}
 		return &callError{failure: adapterio.Failure{Kind: contracts.FailureDefect, Message: c.clean(fix + certificate.Err.Error())}}
 	}
-	var dial *net.OpError
-	if errors.As(err, &dial) && dial.Op == "dial" {
-		sent = false
-	}
 	cause := err.Error()
 	if errors.Is(err, context.DeadlineExceeded) {
 		cause = "no answer in time"
@@ -417,7 +408,7 @@ func (c *client) broken(r call, err error, sent bool) error {
 		// The error of a decoder can quote the answer.
 		kind, fix, cause = contracts.FailureOther, "Check that "+c.host+" is the Kubernetes API", "the answer has another form"
 	}
-	return &callError{unsure: sent, failure: adapterio.Failure{Kind: kind, Message: c.message(fix, r, cause)}}
+	return &callError{failure: adapterio.Failure{Kind: kind, Message: c.message(fix, r, cause)}}
 }
 
 // errKind is the error of an answer that is not the object of the request.

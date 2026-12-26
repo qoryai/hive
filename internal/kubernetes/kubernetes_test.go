@@ -1,10 +1,10 @@
 package kubernetes
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"reflect"
 	"strings"
@@ -37,15 +37,14 @@ func normal(t *testing.T, v any) any {
 // TestManifests pins the pod and the Secret of a run, member for member.
 func TestManifests(t *testing.T) {
 	s := Settings{Namespace: "example-runs", Image: testImage, ImagePullSecret: "example-pull", RuntimeClass: "example-class", Largest: contracts.MachineSpec{Arch: "arm64"}}
-	got := podManifest(s, contracts.MachineSpec{VCPUs: 4, MemoryMiB: 8192, DiskGiB: 40, Arch: "arm64"}, testPool, testDispatchID, "example-mark")
+	got := podManifest(s, contracts.MachineSpec{VCPUs: 4, MemoryMiB: 8192, DiskGiB: 40, Arch: "arm64"}, testPool, testDispatchID)
 	size := `{"cpu": "4", "memory": "8192Mi", "ephemeral-storage": "40Gi"}`
 	program, _ := json.Marshal(wall)
 	want := `{
 	  "apiVersion": "v1", "kind": "Pod",
 	  "metadata": {
 	    "name": "dp-0123456789abcdef",
-	    "labels": {"qory.dev/pool": "np_0123456789abcdef", "qory.dev/dispatch-id": "dp_0123456789abcdef"},
-	    "annotations": {"qory.dev/make": "example-mark"}
+	    "labels": {"qory.dev/pool": "np_0123456789abcdef", "qory.dev/dispatch-id": "dp_0123456789abcdef"}
 	  },
 	  "spec": {
 	    "runtimeClassName": "example-class", "hostUsers": false,
@@ -80,7 +79,7 @@ func TestManifests(t *testing.T) {
 		t.Errorf("pod\n%v\nwant\n%v", got, want)
 	}
 	s.ImagePullSecret = ""
-	if p := podManifest(s, s.Largest, testPool, testDispatchID, "x"); p["spec"].(object)["imagePullSecrets"] != nil {
+	if p := podManifest(s, s.Largest, testPool, testDispatchID); p["spec"].(object)["imagePullSecrets"] != nil {
 		t.Error("without image_pull_secret, the pod has one")
 	}
 
@@ -233,35 +232,39 @@ func TestMakeNoRoom(t *testing.T) {
 	wantMade(t, code, out)
 }
 
-// TestMakeLostAnswer pins that make deletes the pod that it created when the answer to
-// the create was lost, and tries a failed delete again, but keeps a pod that another make
-// created in the meantime.
-func TestMakeLostAnswer(t *testing.T) {
-	for _, other := range []bool{false, true} {
+// TestMakeLostSecret pins that make deletes the pod that it created, with one request for
+// the pod's uid, when the answer to the Secret's create was lost: the Secret can exist,
+// so the pod could start. A delete that fails writes one log line.
+func TestMakeLostSecret(t *testing.T) {
+	for _, fails := range []bool{false, true} {
 		f := newAPI(t)
 		h, stderr := testHandler()
-		deletes := 0
+		var body string
 		f.hook = func(w http.ResponseWriter, r *http.Request) bool {
 			switch {
-			case r.Method == "POST" && r.URL.Path == podsPath:
-				if other {
-					f.set(t, testPod, testDispatchID, `{"phase": "Pending"}`)
-				} else {
-					f.serve(nullWriter{}, r)
-				}
+			case r.URL.Path == secretsPath:
+				f.serve(nullWriter{}, r)
 				panic(http.ErrAbortHandler)
+			case r.Method == "DELETE" && fails:
+				status(w, 500, "InternalError", "example")
+				return true
 			case r.Method == "DELETE":
-				if deletes++; deletes == 1 {
-					status(w, 500, "InternalError", "example")
-					return true
-				}
+				b, _ := io.ReadAll(r.Body)
+				body = string(b)
+				r.Body = io.NopCloser(strings.NewReader(body))
 			}
 			return false
 		}
 		code, out := serve(t, h, stderr, "make", f.settings(t), makeRequest())
 		wantFailure(t, code, out, contracts.FailureRetry, "Check that Hive reaches the Kubernetes API at 127.0.0.1:")
-		if stays := f.pods[testPod] != nil; stays != other {
-			t.Errorf("the pod is of another make: %t, and it stays: %t", other, stays)
+		if n := f.count("DELETE"); n != 1 || (f.pods[testPod] != nil) != fails {
+			t.Errorf("the delete fails: %t; %d deletes, %d pods left", fails, n, len(f.pods))
+		}
+		if !fails && !strings.Contains(body, `"preconditions":{"uid":"uid-1"}`) {
+			t.Errorf("the delete is not for the pod's uid: %s", body)
+		}
+		if logged := strings.Count(stderr.String(), "Delete the pod if it stays"); (logged == 1) != fails {
+			t.Errorf("the delete fails: %t; log %q", fails, stderr)
 		}
 	}
 }
@@ -273,50 +276,10 @@ func (nullWriter) Header() http.Header         { return http.Header{} }
 func (nullWriter) Write(b []byte) (int, error) { return len(b), nil }
 func (nullWriter) WriteHeader(int)             {}
 
-// TestMakeContextEnds pins that make deletes its pod also when its context ends during the
-// wait, and that a delete that keeps failing writes one log line and ends in time.
-func TestMakeContextEnds(t *testing.T) {
-	f := newAPI(t)
-	f.full = true
-	h, _ := testHandler()
-	h.room = time.Minute
-	ctx, cancel := context.WithCancel(context.Background())
-	f.hook = func(_ http.ResponseWriter, r *http.Request) bool {
-		if r.Method == "GET" {
-			cancel()
-		}
-		return false
-	}
-	req, data, err := adapterio.DecodeMake([]byte(makeRequest()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = h.Make(ctx, f.settings(t), req, data)
-	if e := failureOf(t, err); e.Kind != contracts.FailureRetry || len(f.pods) != 0 {
-		t.Errorf("error %s: %s, %d pods left", e.Kind, e.Message, len(f.pods))
-	}
-
-	f = newAPI(t)
-	h, stderr := testHandler()
-	h.undoing = 50 * time.Millisecond
-	f.hook = func(w http.ResponseWriter, r *http.Request) bool {
-		if r.Method == "DELETE" || r.URL.Path == secretsPath {
-			status(w, 500, "InternalError", "example")
-			return true
-		}
-		return false
-	}
-	code, out := serve(t, h, stderr, "make", f.settings(t), makeRequest())
-	wantFailure(t, code, out, contracts.FailureRetry, "Check the Kubernetes API if this repeats: create secrets failed: ")
-	if got := strings.Count(stderr.String(), "\n"); got != 1 || !strings.Contains(stderr.String(), "Delete the pod if it stays") {
-		t.Errorf("log %q", stderr)
-	}
-}
-
-// TestMakeTimes pins that the work and the delete of a make, and one request of the
-// delete, fit in the 2 minutes of the provisioner, and the other commands in 1 minute.
+// TestMakeTimes pins that the work and the delete of a make fit in the 2 minutes of the
+// provisioner, and the other commands in 1 minute.
 func TestMakeTimes(t *testing.T) {
-	if makeTime+undoTime > 110*time.Second || roomTime > makeTime || undoRequestTime > undoTime/2 || commandTime >= time.Minute {
+	if makeTime+requestTime > 110*time.Second || roomTime > makeTime || commandTime >= time.Minute {
 		t.Error("a command can run longer than the provisioner lets it")
 	}
 }
@@ -418,6 +381,24 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+// TestCheckFullQuota pins that a full quota does not fail check, and that it still tests
+// the rights after it.
+func TestCheckFullQuota(t *testing.T) {
+	for _, path := range []string{podsPath, secretsPath} {
+		f := newAPI(t)
+		h, stderr := testHandler()
+		f.hook = on("POST", path, func(w http.ResponseWriter, _ *http.Request) {
+			status(w, 403, "Forbidden", `"dp-0000000000000000" is forbidden: exceeded quota: example`)
+		})
+		if code, out := serve(t, h, stderr, "check", f.settings(t), checkRequest); code != 0 || !strings.HasPrefix(out, `{"offers":[{`) {
+			t.Errorf("%s: exit status %d, output %s", path, code, out)
+		}
+		if len(f.requests) != 6 {
+			t.Errorf("%s: requests %q, want all 6", path, f.requests)
+		}
+	}
+}
+
 // TestList pins each row of the state table, the time of the start, and the pods that
 // list leaves out.
 func TestList(t *testing.T) {
@@ -452,8 +433,6 @@ func TestList(t *testing.T) {
 	want["dp-000000000000000d"] = contracts.MachineDeleting
 	f.set(t, "example-pod", "example", `{"phase": "Running"}`)
 	f.set(t, "example-other", "dp_000000000000000e", `{"phase": "Running"}`)
-	p = f.set(t, "dp-000000000000000f", "dp_000000000000000f", `{"phase": "Running"}`)
-	delete(p["metadata"].(map[string]any), "creationTimestamp")
 
 	code, out := serve(t, h, stderr, "list", f.settings(t), listRequest)
 	a, err := adapterio.DecodeListAnswer([]byte(out))
@@ -470,8 +449,8 @@ func TestList(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("states %v\nwant %v", got, want)
 	}
-	if n := strings.Count(stderr.String(), "\n"); n != 3 {
-		t.Errorf("%d log lines, want 3: %s", n, stderr)
+	if n := strings.Count(stderr.String(), "\n"); n != 2 {
+		t.Errorf("%d log lines, want 2: %s", n, stderr)
 	}
 }
 
@@ -541,6 +520,7 @@ func TestLog(t *testing.T) {
 		kind   string
 	}{
 		{`{"phase": "Running", ` + run + `}`, 500, "InternalError", contracts.FailureRetry},
+		{killed, 500, "InternalError", contracts.FailureRetry},
 		{killed, 401, "Unauthorized", contracts.FailureDefect},
 		{killed, 429, "TooManyRequests", contracts.FailureRetry},
 	} {

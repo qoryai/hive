@@ -19,7 +19,7 @@ func python(t *testing.T, script string, args ...string) string {
 	t.Helper()
 	path, err := exec.LookPath("python3")
 	if err != nil {
-		t.Skipf("install python3 to run this test: %v", err)
+		t.Fatalf("install python3 to run this test: %v", err)
 	}
 	const load = "import sys\n__name__ = 'wall'\nexec(compile(sys.argv[1], 'wall.py', 'exec'))\n"
 	cmd := exec.Command(path, append([]string{"-I", "-c", load + script, wall}, args...)...)
@@ -201,7 +201,7 @@ for error in [TimeoutError(), OSError(errno.EHOSTUNREACH, ""), OSError(errno.ENE
     print(attempt(lambda: connect("192.0.2.1", 1)))
 print(attempt(lambda: connect("", 10250)))
 `
-	if got, want := python(t, script, port(l), port(gone)), "open closed\nclosed\nclosed\nunsent\nunsent\nunsent\n"; got != want {
+	if got, want := python(t, script, port(l), port(gone)), "open closed\nclosed\nclosed\nclosed\nunsent\nunsent\n"; got != want {
 		t.Errorf("output %q, want %q", got, want)
 	}
 }

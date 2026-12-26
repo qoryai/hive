@@ -94,6 +94,8 @@ func TestParseSettingsErrors(t *testing.T) {
 		{document(t, "largest_machine", size(map[string]any{"vcpus": 1025})), largest},
 		{document(t, "largest_machine", size(map[string]any{"vcpus": 1.5})), largest},
 		{document(t, "largest_machine", size(map[string]any{"vcpus": "1"})), largest},
+		{document(t, "largest_machine", size(map[string]any{"vcpus": nil})), largest},
+		{strings.Replace(document(t, "run_files", "/a"), `"disk_gib"`, `"vcpus":1,"disk_gib"`, 1), "Write each member once in kubernetes.json."},
 		{document(t, "largest_machine", size(map[string]any{"memory_mib": 511})), largest},
 		{document(t, "largest_machine", size(map[string]any{"disk_gib": 65537})), largest},
 		{document(t, "run_files", "etc/"+marker), files},

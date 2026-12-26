@@ -280,7 +280,7 @@ func (f *fakeAPI) settings(t *testing.T) string {
 func testHandler() (*Handler, *bytes.Buffer) {
 	var stderr bytes.Buffer
 	h := New(&stderr)
-	h.work, h.undoing, h.request, h.room, h.poll = 5*time.Second, 2*time.Second, time.Second, 100*time.Millisecond, time.Millisecond
+	h.work, h.request, h.room, h.poll = 5*time.Second, time.Second, 100*time.Millisecond, time.Millisecond
 	return h, &stderr
 }
 

@@ -25,8 +25,9 @@ TEST_SECONDS = 120
 # What a target did. UNSENT is a try that could not be sent, which proves nothing.
 OPEN, CLOSED, UNSENT = "open", "closed", "unsent"
 
-# The errors of a connection that something on the way blocked. Any other error is UNSENT.
-BLOCKED = (errno.ECONNREFUSED, errno.EHOSTUNREACH, errno.ETIMEDOUT)
+# The errors of a connection that something on the way blocked, or that has no route. Any
+# other error is UNSENT.
+BLOCKED = (errno.ECONNREFUSED, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.ETIMEDOUT)
 
 
 def family(address):

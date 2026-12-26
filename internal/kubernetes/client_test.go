@@ -48,7 +48,6 @@ func TestRefusals(t *testing.T) {
 	} {
 		f := newAPI(t)
 		h, stderr := testHandler()
-		h.undoing = 20 * time.Millisecond
 		f.hook = func(w http.ResponseWriter, _ *http.Request) bool {
 			status(w, tc.code, tc.reason, tc.message)
 			return true
@@ -266,8 +265,8 @@ func TestMessagesFit(t *testing.T) {
 	logs := call{verb: "delete", resource: "pods/log"}
 	for _, err := range []error{
 		defect(msgKubeconfig), defect(msgCluster), defect(msgSignIn), defect(msgCertData), defect(msgUnknownMember), errDeleted,
-		c.broken(logs, context.DeadlineExceeded, true),
-		c.broken(logs, errKind, true),
+		c.broken(logs, context.DeadlineExceeded),
+		c.broken(logs, errKind),
 		c.refused(logs, &http.Response{StatusCode: 401, Body: io.NopCloser(strings.NewReader(""))}),
 	} {
 		var f *adapterio.Failure

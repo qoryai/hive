@@ -10,11 +10,11 @@ package kubernetes
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -36,14 +36,11 @@ const (
 const (
 	// commandTime is the time limit of check, list, log and delete.
 	commandTime = 50 * time.Second
-	// makeTime is the time limit of the work of make. undoTime comes after it, for the
-	// delete of the pod after a failure.
+	// makeTime is the time limit of the work of make. The delete of the pod after a
+	// failure comes after it, one request.
 	makeTime = 95 * time.Second
-	undoTime = 14 * time.Second
-	// requestTime is the time limit of one request, and undoRequestTime of one request
-	// of that delete.
-	requestTime     = 15 * time.Second
-	undoRequestTime = 4 * time.Second
+	// requestTime is the time limit of one request.
+	requestTime = 15 * time.Second
 	// roomTime is the time in which a node must take a pod.
 	roomTime = 90 * time.Second
 	// pollTime is the time between two reads of a pod.
@@ -57,8 +54,8 @@ type Handler struct {
 	// account is the folder with the token and the certificate authority of Hive's pod.
 	account string
 	now     func() time.Time
-	// The times of the constants makeTime, undoTime, requestTime, roomTime and pollTime.
-	work, undoing, request, room, poll time.Duration
+	// The times of the constants makeTime, requestTime, roomTime and pollTime.
+	work, request, room, poll time.Duration
 }
 
 var _ adapterio.Handler = (*Handler)(nil)
@@ -70,7 +67,7 @@ func New(stderr io.Writer) *Handler {
 		getenv:  os.Getenv,
 		account: accountFolder,
 		now:     time.Now,
-		work:    makeTime, undoing: undoTime, request: requestTime, room: roomTime, poll: pollTime,
+		work:    makeTime, request: requestTime, room: roomTime, poll: pollTime,
 	}
 }
 
@@ -86,7 +83,8 @@ func (h *Handler) open(path string) (Settings, *client, error) {
 
 // Check reads the settings, the access and the files of run_files, and shows with
 // requests that change nothing that the cluster takes the pod of the largest machine and
-// a Secret of the largest size, and that Hive has each right that the adapter uses. It
+// a Secret of the largest size, and that Hive has each right that the adapter uses. A full
+// quota does not fail it, because Hive must start to delete the pods that fill it. Check
 // makes no machine. The answer has one offer, the largest machine, because Qory Apiary
 // uses offers only to test whether one fits. Check does not show that the image can be
 // pulled, that the network blocks run pods, or that a node is large enough: Hive has no
@@ -103,11 +101,11 @@ func (h *Handler) Check(ctx context.Context, path string, _ contracts.MachinesCh
 	if err != nil {
 		return none, err
 	}
-	if _, err := c.createPod(ctx, podManifest(s, s.Largest, checkPool, checkDispatchID, rand.Text()), dryRun()); err != nil {
+	if _, err := c.createPod(ctx, podManifest(s, s.Largest, checkPool, checkDispatchID), dryRun()); err != nil && !atLimit(err) {
 		return none, err
 	}
 	name := podName(checkDispatchID)
-	if err := c.createSecret(ctx, secretManifest(name, checkUID, files, make([]byte, contracts.MaxStartData)), dryRun()); err != nil {
+	if err := c.createSecret(ctx, secretManifest(name, checkUID, files, make([]byte, contracts.MaxStartData)), dryRun()); err != nil && !atLimit(err) {
 		return none, err
 	}
 	if _, err := c.listPods(ctx, checkPool); err != nil {
@@ -126,6 +124,12 @@ func (h *Handler) Check(ctx context.Context, path string, _ contracts.MachinesCh
 	return contracts.MachinesCheckAnswer{Offers: []contracts.MachineSpec{s.Largest}}, nil
 }
 
+// atLimit is whether err is a failure of the kind limit.
+func atLimit(err error) bool {
+	var f *adapterio.Failure
+	return errors.As(err, &f) && f.Kind == contracts.FailureLimit
+}
+
 // Make creates the pod of the dispatch, of exactly the size of the request's machine
 // spec, then its Secret with the start data and the files of run_files, and returns the
 // pod's name once a node has taken the pod. The pod's name comes from the dispatch id, so
@@ -133,8 +137,9 @@ func (h *Handler) Check(ctx context.Context, path string, _ contracts.MachinesCh
 // never replaces it. When no node takes the pod in 90 seconds, Make fails with the kind
 // limit. A spec that the largest machine does not fit is a defect, with no request.
 //
-// After a failure, Make deletes the pod that it created, also when its context has ended,
-// and never one that another make created.
+// After a failure, Make deletes the pod that it created, because its Secret can exist and
+// the pod could start later. It never deletes a pod that it found. A pod whose create had
+// no answer has no Secret and cannot start, and the provisioner's watch deletes it.
 func (h *Handler) Make(ctx context.Context, path string, req contracts.MachinesMake, startData []byte) (contracts.MachinesMakeAnswer, error) {
 	none := contracts.MachinesMakeAnswer{}
 	work, cancel := context.WithTimeout(ctx, h.work)
@@ -154,8 +159,8 @@ func (h *Handler) Make(ctx context.Context, path string, req contracts.MachinesM
 	if err != nil {
 		return none, err
 	}
-	name, mark := podName(req.DispatchID), rand.Text()
-	p, err := c.createPod(work, podManifest(s, req.MachineSpec, req.Pool, req.DispatchID, mark), nil)
+	name := podName(req.DispatchID)
+	p, err := c.createPod(work, podManifest(s, req.MachineSpec, req.Pool, req.DispatchID), nil)
 	mine := err == nil
 	if failedWith(err, reasonExists) {
 		if p, err = c.getPod(work, name); failedWith(err, reasonNotFound) {
@@ -163,15 +168,14 @@ func (h *Handler) Make(ctx context.Context, path string, req contracts.MachinesM
 		}
 	}
 	if err != nil {
-		var e *callError
-		if errors.As(err, &e) && e.unsure {
-			h.undo(ctx, c, name, "", mark)
-		}
 		return none, err
 	}
-	if err := h.complete(ctx, work, c, p, secretManifest(name, p.Metadata.UID, files, startData)); err != nil {
+	if err := h.complete(work, c, p, secretManifest(name, p.Metadata.UID, files, startData)); err != nil {
 		if mine {
-			h.undo(ctx, c, name, p.Metadata.UID, mark)
+			// The time of work can have ended. The uid keeps a later pod of that name.
+			if err := c.deletePod(ctx, name, p.Metadata.UID, nil); err != nil && !failedWith(err, reasonNotFound) {
+				h.log.Warn("Delete the pod if it stays: make failed, and the delete of its pod failed too", "pod", name, "error", err)
+			}
 		}
 		return none, err
 	}
@@ -182,8 +186,8 @@ func (h *Handler) Make(ctx context.Context, path string, req contracts.MachinesM
 var errDeleted = &adapterio.Failure{Kind: contracts.FailureRetry, Message: "Find out what deletes run pods if this repeats: the pod was deleted before the run started."}
 
 // complete creates the Secret of the pod p when it is missing, and waits until a node has
-// taken p. work ends no later than ctx.
-func (h *Handler) complete(ctx, work context.Context, c *client, p pod, secret object) error {
+// taken p.
+func (h *Handler) complete(work context.Context, c *client, p pod, secret object) error {
 	if !p.Metadata.Deleted.IsZero() {
 		return errDeleted
 	}
@@ -201,10 +205,7 @@ func (h *Handler) complete(ctx, work context.Context, c *client, p pod, secret o
 		}
 		select {
 		case <-room.Done():
-			switch {
-			case ctx.Err() != nil:
-				return &adapterio.Failure{Kind: contracts.FailureRetry, Message: "Run the command again: make ended before a node took the pod."}
-			case last != nil:
+			if last != nil {
 				return last
 			}
 			return &adapterio.Failure{Kind: contracts.FailureLimit, Message: c.clean("Wait until runs end, lower the pool's Machine limit, or add a node: no node took the pod in 90 seconds: " + cmp.Or(message, "Kubernetes gives no reason"))}
@@ -229,46 +230,8 @@ func (h *Handler) complete(ctx, work context.Context, c *client, p pod, secret o
 	}
 }
 
-// undo deletes the pod name that this make created. Without a uid, the answer to the
-// create was lost, and undo first reads the pod and deletes it only when its annotation is
-// mark. The delete is for the pod's id, so it never deletes a later pod of that name. undo
-// has a time limit of its undoing time, also when ctx has ended, and tries again until
-// then.
-func (h *Handler) undo(ctx context.Context, c *client, name, uid, mark string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), h.undoing)
-	defer cancel()
-	short := *c
-	short.timeout = min(c.timeout, undoRequestTime)
-	for {
-		var err error
-		if uid == "" {
-			var p pod
-			p, err = short.getPod(ctx, name)
-			if err == nil && p.Metadata.Annotations[makeAnnotation] != mark {
-				return
-			}
-			if err == nil {
-				uid = p.Metadata.UID
-			}
-		}
-		if err == nil {
-			err = short.deletePod(ctx, name, uid, nil)
-		}
-		if err == nil || failedWith(err, reasonNotFound) || failedWith(err, reasonConflict) {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			h.log.Warn("Delete the pod if it stays: make failed, and the delete of the pod that it created failed too", "pod", name, "error", err)
-			return
-		case <-time.After(h.poll):
-		}
-	}
-}
-
 // List lists the pool's pods, with the state of [pod.state] and the time of their
-// creation. It leaves out a pod whose labels are not those of a run pod and a pod with no
-// time of creation, each with a log line.
+// creation. It leaves out a pod whose labels are not those of a run pod, with a log line.
 func (h *Handler) List(ctx context.Context, path string, req contracts.MachinesList) (contracts.MachinesListAnswer, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTime)
 	defer cancel()
@@ -285,10 +248,6 @@ func (h *Handler) List(ctx context.Context, path string, req contracts.MachinesL
 		id := p.Metadata.Labels[dispatchLabel]
 		if adapterio.CheckDispatchID(id) != nil || podName(id) != p.Metadata.Name {
 			h.log.Warn("Remove the label "+poolLabel+" from the pod: list leaves out a pod whose name does not fit a dispatch id in the label "+dispatchLabel, "pod", p.Metadata.Name)
-			continue
-		}
-		if p.Metadata.Created.IsZero() {
-			h.log.Warn("Check the pod in Kubernetes: list leaves out a pod with no time of creation", "pod", p.Metadata.Name)
 			continue
 		}
 		a.Machines = append(a.Machines, contracts.Machine{ID: p.Metadata.Name, DispatchID: id, State: p.state(h.now()), Started: contracts.FormatTime(p.Metadata.Created)})
@@ -321,7 +280,7 @@ func (h *Handler) Log(ctx context.Context, path string, req contracts.MachinesLo
 	if container := p.logContainer(); container != "" {
 		tail, cut, err = c.podLog(ctx, req.ID, container)
 		var e *callError
-		if err != nil && cause != "" && errors.As(err, &e) && (e.code == 400 || e.code == 404 || e.code >= 500) {
+		if err != nil && cause != "" && errors.As(err, &e) && (e.code == http.StatusBadRequest || e.code == http.StatusNotFound) {
 			// The pod's node has no log of it any more.
 			tail, cut, err = nil, true, nil
 		}

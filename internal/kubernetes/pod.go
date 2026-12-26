@@ -20,13 +20,10 @@ import (
 //go:embed wall.py
 var wall string
 
-// The labels of a run pod, and the annotation with a random text that each make sets on
-// the pod that it creates. After a request with no answer, the annotation shows whether
-// a pod is the one of this make.
+// The labels of a run pod.
 const (
-	poolLabel      = "qory.dev/pool"
-	dispatchLabel  = "qory.dev/dispatch-id"
-	makeAnnotation = "qory.dev/make"
+	poolLabel     = "qory.dev/pool"
+	dispatchLabel = "qory.dev/dispatch-id"
 )
 
 // The containers of a run pod.
@@ -53,7 +50,7 @@ type object = map[string]any
 
 // podManifest is the pod of one run, of exactly the size of spec. The pod's form is the
 // one tested with the sandbox that the README names.
-func podManifest(s Settings, spec contracts.MachineSpec, pool, dispatchID, mark string) object {
+func podManifest(s Settings, spec contracts.MachineSpec, pool, dispatchID string) object {
 	name := podName(dispatchID)
 	size := object{
 		"cpu":               fmt.Sprint(spec.VCPUs),
@@ -111,9 +108,8 @@ func podManifest(s Settings, spec contracts.MachineSpec, pool, dispatchID, mark 
 		"apiVersion": "v1",
 		"kind":       "Pod",
 		"metadata": object{
-			"name":        name,
-			"labels":      object{poolLabel: pool, dispatchLabel: dispatchID},
-			"annotations": object{makeAnnotation: mark},
+			"name":   name,
+			"labels": object{poolLabel: pool, dispatchLabel: dispatchID},
 		},
 		"spec": podSpec,
 	}
@@ -195,12 +191,11 @@ func readRunFiles(dir string) (map[string][]byte, error) {
 type pod struct {
 	Kind     string `json:"kind"`
 	Metadata struct {
-		Name        string            `json:"name"`
-		UID         string            `json:"uid"`
-		Labels      map[string]string `json:"labels"`
-		Annotations map[string]string `json:"annotations"`
-		Created     time.Time         `json:"creationTimestamp"`
-		Deleted     time.Time         `json:"deletionTimestamp"`
+		Name    string            `json:"name"`
+		UID     string            `json:"uid"`
+		Labels  map[string]string `json:"labels"`
+		Created time.Time         `json:"creationTimestamp"`
+		Deleted time.Time         `json:"deletionTimestamp"`
 	} `json:"metadata"`
 	Status struct {
 		Phase      string `json:"phase"`
