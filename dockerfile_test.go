@@ -36,15 +36,16 @@ func stages(t *testing.T) []stage {
 	return all
 }
 
-// TestDockerfileBuildsBothPrograms pins the Dockerfile's two stages. The build stage
+// TestDockerfileBuildsThePrograms pins the Dockerfile's two stages. The build stage
 // runs on the platform of the machine that builds and cross-compiles the provisioner
-// and the EC2 machine adapter for the image's platform, so one build makes the images
-// of linux/amd64 and linux/arm64. The image, the last stage, is on the pinned
-// distroless base, contains the adapter at /usr/local/bin/qory-machines-aws-ec2 and
+// and the EC2 and Kubernetes machine adapters for the image's platform, so one build
+// makes the images of linux/amd64 and linux/arm64. The image, the last stage, is on the
+// pinned distroless base, contains the adapters at
+// /usr/local/bin/qory-machines-aws-ec2 and /usr/local/bin/qory-machines-kubernetes, and
 // the machine's start unit, Docker engine hook, swap unit and EC2 start-data unit at
 // /usr/share/qory-provisioner/machine/, runs as 65532:65532, keeps its state directory
 // in a volume, turns off IMDSv1 for an AWS SDK, and runs qory-provisioner serve.
-func TestDockerfileBuildsBothPrograms(t *testing.T) {
+func TestDockerfileBuildsThePrograms(t *testing.T) {
 	all := stages(t)
 	if len(all) != 2 {
 		t.Fatalf("the Dockerfile has %d stages, want 2", len(all))
@@ -70,11 +71,13 @@ func TestDockerfileBuildsBothPrograms(t *testing.T) {
 			"-o /out/qory-provisioner ./cmd/qory-provisioner",
 			`RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "-s -w" \`,
 			"-o /out/qory-machines-aws-ec2 ./cmd/qory-machines-aws-ec2",
+			"-o /out/qory-machines-kubernetes ./cmd/qory-machines-kubernetes",
 			"RUN mkdir -p /out/var/lib/qory-provisioner && chmod 0700 /out/var/lib/qory-provisioner",
 		}},
 		{"image", image, []string{
 			"COPY --from=build /out/qory-provisioner /qory-provisioner",
 			"COPY --from=build /out/qory-machines-aws-ec2 /usr/local/bin/qory-machines-aws-ec2",
+			"COPY --from=build /out/qory-machines-kubernetes /usr/local/bin/qory-machines-kubernetes",
 			"COPY --chmod=0644 machine/qory-machine.service /usr/share/qory-provisioner/machine/qory-machine.service",
 			"COPY --chmod=0755 machine/qory-machine-start /usr/share/qory-provisioner/machine/qory-machine-start",
 			"COPY --chmod=0755 machine/qory-machine-engine-docker /usr/share/qory-provisioner/machine/qory-machine-engine-docker",
@@ -103,8 +106,8 @@ func TestDockerfileBuildsBothPrograms(t *testing.T) {
 			builds++
 		}
 	}
-	if builds != 2 {
-		t.Errorf("the build stage has %d builds, want 2", builds)
+	if builds != 3 {
+		t.Errorf("the build stage has %d builds, want 3", builds)
 	}
 	if got := image.lines[len(image.lines)-1]; got != `CMD ["serve"]` {
 		t.Errorf("the image's last instruction is %q, want CMD [\"serve\"]", got)

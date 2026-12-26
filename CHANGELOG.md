@@ -7,6 +7,12 @@ The changes to Hive that no release contains yet, in the shape of
 
 ### Added
 
+- The Kubernetes adapter, `qory-machines-kubernetes`, makes one pod for each run, with a
+  Secret for its start data. It works in the cluster that Hive runs in, or in another one
+  with a kubeconfig. Each pod tests that its network reaches the gateway and nothing else,
+  and starts no run otherwise. The image contains the adapter at
+  `/usr/local/bin/qory-machines-kubernetes`. The README section "The Kubernetes adapter"
+  lists its settings, the rights of Hive and what the network must block.
 - The swap unit, `qory-machine-swap.service`, turns on a 4 GiB swap file at boot on each
   machine, so a build that uses more memory than the machine has keeps running.
 - The provisioner's settings file takes `prebuild_image`, the prebuild image of the node

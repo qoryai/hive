@@ -9,9 +9,10 @@ adapter, a separate program that makes, lists, reads and deletes machines at one
 vendor. Each machine adapter follows the machine adapter contract
 [`contracts/machines/v1`](https://github.com/qoryai/integrations/tree/main/contracts/machines/v1)
 of [qoryai/integrations](https://github.com/qoryai/integrations). This repository
-contains one machine adapter, the AWS EC2 adapter, `qory-machines-aws-ec2`.
+contains two machine adapters: `qory-machines-aws-ec2` for AWS EC2 and
+`qory-machines-kubernetes` for Kubernetes.
 
-This repository builds two programs:
+This repository builds three programs:
 
 - `qory-provisioner`, the program of Hive. Its one command, `serve`, claims
   dispatches from Qory Apiary (a dispatch is one piece of work that runs on one new
@@ -20,6 +21,8 @@ This repository builds two programs:
   `qory-provisioner serve -h` prints its flags.
 - `qory-machines-aws-ec2`, the AWS EC2 adapter. See
   [The AWS EC2 adapter](#the-aws-ec2-adapter).
+- `qory-machines-kubernetes`, the Kubernetes adapter. See
+  [The Kubernetes adapter](#the-kubernetes-adapter).
 
 ## Settings of the provisioner
 
@@ -519,6 +522,139 @@ does not start.
 }
 ```
 
+## The Kubernetes adapter
+
+`qory-machines-kubernetes` makes one pod for each run, and one Secret with the files that
+the run starts with. The image contains it at `/usr/local/bin/qory-machines-kubernetes`. To
+use it, set `adapter.command` to that path, and `adapter.settings` to the path of its
+settings file, `kubernetes.json`.
+
+The cluster must support
+[user namespaces for pods](https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/)
+(`hostUsers: false`): Kubernetes 1.36, or an earlier version with the feature gate
+`UserNamespacesSupport` on, Linux 6.3 on the nodes, and containerd 2.0 or CRI-O 1.25.
+
+### Settings
+
+```json
+{
+  "namespace": "example-runs",
+  "image": "registry.example.com/qory/machine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "image_pull_secret": "example-pull",
+  "runtime_class": "example-sandbox",
+  "architecture": "amd64",
+  "largest_machine": {"vcpus": 8, "memory_mib": 16384, "disk_gib": 80},
+  "run_files": "/etc/qory-run",
+  "kubeconfig": "/etc/qory-provisioner/kubeconfig"
+}
+```
+
+- `namespace`: the namespace of the run pods. Use it for nothing else. Required. Set the
+  label `pod-security.kubernetes.io/enforce: baseline` on it: without the label, someone
+  with a stolen Hive token can take over a node.
+- `image`: the machine image, `images/machine` of
+  [qory](https://github.com/qoryai/qory), pinned by its digest. Required.
+- `image_pull_secret`: the name of the Secret in `namespace` that pulls `image`. Optional.
+- `runtime_class`: the name of a RuntimeClass of the cluster, not of its handler. The class
+  must run [Sysbox](https://github.com/nestybox/sysbox), the only sandbox supported now.
+  There is no default. Required.
+- `architecture`: `amd64` or `arm64`, the architecture of the nodes and of `image`.
+  Required.
+- `largest_machine`: the largest machine that a run can get, with `vcpus` from 1 to 1024,
+  `memory_mib` from 512 to 8388608 and `disk_gib` from 1 to 65536. Required. Set it to what
+  one node has free.
+- `run_files`: the absolute path of the folder with the files that each run gets, such as
+  `forager.yaml`. The machine image lists them at the start of its start script. A file
+  cannot be called `start-data`. The files have at most 1008 KiB together. Required.
+- `kubeconfig`: the absolute path of a kubeconfig. Leave it out when Hive runs in the
+  cluster of the run pods.
+
+### Access
+
+Without `kubeconfig`, the adapter uses the service account of Hive's pod, with the token
+and the certificate authority that Kubernetes mounts there. In both cases, keep Hive's
+service account in a namespace other than `namespace`. Otherwise someone with its token can
+get a token that does not expire.
+
+With `kubeconfig`, it uses the current context of that file. The cluster can have `server`,
+an `https` address, `certificate-authority-data` and `tls-server-name`. The user must have a
+`token`, and nothing else. Any other member of the two is refused, such as `exec`,
+`tokenFile`, a client certificate, `proxy-url` or `insecure-skip-tls-verify`.
+
+Hive needs these rights in `namespace`, and no others:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hive
+  namespace: example-runs
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, get, list, delete]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+```
+
+Protect Hive's token as a secret. With it, someone can start pods in `namespace`, also
+without the sandbox, end runs and read their logs. Such a pod can mount a Secret of
+`namespace` by its name: the pull secret, or the one of a run that is starting, whose run
+code then works for that person.
+
+`check` tests the access, the rights, the settings and `run_files`, and makes nothing. It
+does not test that the image can be pulled, or that a node has room for `largest_machine`.
+
+### What the network must block
+
+A run pod may reach the gateway and nothing else, and only its node may connect to it. Use a
+NetworkPolicy that selects every pod of `namespace` and allows only connections to the
+gateway's address and port, and a network plugin that applies it also to root in the pod.
+Together they must block:
+
+- the Kubernetes API,
+- the cloud's metadata address, `169.254.169.254`,
+- all ports of all nodes, such as the kubelet's 10250, and ping,
+- IPv6, also between the pod and its node: by the policy, or off on the node. Off in the pod
+  alone is not enough,
+- the internet and other pods, also DNS and other UDP,
+- connections to a run pod, except from its node, which Kubernetes always allows,
+- packets with a sender address that is not the pod's.
+
+Before its run starts, each pod tests the Kubernetes API, the metadata address, the node's
+port 10250, a ping to the node, and an IPv6 ping to all neighbours. The test takes 3 to 8
+seconds. When one of them answers, or the gateway does not, the pod tries again for 2
+minutes and then ends, and the machine log has the cause. So a cluster whose plugin leaves
+one of them open starts no run. The test covers nothing else in the list.
+
+### Size of a run
+
+A pod gets exactly the vCPUs, memory and disk of the run's machine type, reserved on its
+node. `disk_gib` covers all that the pod writes: the images and containers of its Docker,
+the work and the log. The images of the machine use about 3 GB of it. Choose the disk of a
+machine type with room to spare: when Kubernetes finds that a pod wrote more, it ends the pod
+within about 2 seconds. Work that the run has not pushed is then lost, and the machine log
+has only the cause.
+
+Set the pool's Machine limit in Qory Apiary to the number of runs that fit in the cluster.
+When no node takes a pod in 90 seconds, `make` deletes the pod, and the run shows as failed
+and waits again. While `make` waits for a node, Hive claims no other run.
+
+### Log and end of a run
+
+The machine log is the log of the run's container. When Kubernetes ends a pod or cannot
+start it, the last line is the cause. An image that cannot be pulled shows there too, up to
+18 minutes later.
+
+`list` returns a finished pod as `running` for 90 seconds, so that Hive reads the end of the
+log. Then Hive deletes the pod, and Kubernetes removes its Secret. When a node is lost, its
+pods stay until the node returns or you remove it from the cluster, and they count against
+the Machine limit.
+
 ## Build
 
 Use Go 1.27.4, the version in `go.mod` and `mise.toml`.
@@ -526,6 +662,7 @@ Use Go 1.27.4, the version in `go.mod` and `mise.toml`.
 ```
 go build -o qory-provisioner ./cmd/qory-provisioner
 go build -o qory-machines-aws-ec2 ./cmd/qory-machines-aws-ec2
+go build -o qory-machines-kubernetes ./cmd/qory-machines-kubernetes
 ```
 
 ## Run the checks
@@ -551,7 +688,8 @@ docker build --build-arg VERSION=dev -t qory-provisioner .
 
 The image runs `qory-provisioner serve` as uid 65532 and gid 65532, with the volume
 `/var/lib/qory-provisioner`, 0700. The image also contains the AWS EC2 adapter at
-`/usr/local/bin/qory-machines-aws-ec2`, and sets `AWS_EC2_METADATA_V1_DISABLED=true`,
+`/usr/local/bin/qory-machines-aws-ec2` and the Kubernetes adapter at
+`/usr/local/bin/qory-machines-kubernetes`, and sets `AWS_EC2_METADATA_V1_DISABLED=true`,
 so that the AWS SDK reads the instance metadata only with an IMDSv2 token.
 
 `.github/workflows/prerelease.yml` builds the image for linux/amd64 and linux/arm64
