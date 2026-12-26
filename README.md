@@ -573,7 +573,7 @@ The cluster must support
 
 Without `kubeconfig`, the adapter uses the service account of Hive's pod, with the token
 and the certificate authority that Kubernetes mounts there. In both cases, keep Hive's
-service account in another namespace than `namespace`. Otherwise someone with its token can
+service account in a namespace other than `namespace`. Otherwise someone with its token can
 get a token that does not expire.
 
 With `kubeconfig`, it uses the current context of that file. The cluster can have `server`,
@@ -611,7 +611,7 @@ does not test that the image can be pulled, or that a node has room for `largest
 
 ### What the network must block
 
-A run pod may reach the gateway and nothing else, and nothing may connect to it. Use a
+A run pod may reach the gateway and nothing else, and only its node may connect to it. Use a
 NetworkPolicy that selects every pod of `namespace` and allows only connections to the
 gateway's address and port, and a network plugin that applies it also to root in the pod.
 Together they must block:
@@ -622,7 +622,7 @@ Together they must block:
 - IPv6, also between the pod and its node: by the policy, or off on the node. Off in the pod
   alone is not enough,
 - the internet and other pods, also DNS and other UDP,
-- connections from anywhere to a run pod,
+- connections to a run pod, except from its node, which Kubernetes always allows,
 - packets with a sender address that is not the pod's.
 
 Before its run starts, each pod tests the Kubernetes API, the metadata address, the node's
