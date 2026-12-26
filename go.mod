@@ -13,6 +13,7 @@ require (
 	github.com/qoryai/forager v0.7.1-0.20261217000457-fabff7a2c65c
 	github.com/qoryai/integrations v0.3.1-0.20261218111457-791052db002a
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
+	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (
@@ -27,5 +28,4 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.43.2 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sts v1.51.2 // indirect
 	golang.org/x/text v0.14.0 // indirect
-	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
