@@ -626,7 +626,7 @@ Together they must block:
 - packets with a sender address that is not the pod's.
 
 Before its run starts, each pod tests the Kubernetes API, the metadata address, the node's
-port 10250, a ping to the node, and an IPv6 ping to all neighbours. The test takes 3
+port 10250, a ping to the node, and an IPv6 ping to all neighbours. The test takes 3 to 8
 seconds. When one of them answers, or the gateway does not, the pod tries again for 2
 minutes and then ends, and the machine log has the cause. So a cluster whose plugin leaves
 one of them open starts no run. The test covers nothing else in the list.
@@ -635,8 +635,10 @@ one of them open starts no run. The test covers nothing else in the list.
 
 A pod gets exactly the vCPUs, memory and disk of the run's machine type, reserved on its
 node. `disk_gib` covers all that the pod writes: the images and containers of its Docker,
-the work and the log. The images of the machine use about 3 GB of it. Kubernetes ends a pod
-that writes more.
+the work and the log. The images of the machine use about 3 GB of it. Choose the disk of a
+machine type with room to spare: when Kubernetes finds that a pod wrote more, it ends the pod
+within about 2 seconds. Work that the run has not pushed is then lost, and the machine log
+has only the cause.
 
 Set the pool's Machine limit in Qory Apiary to the number of runs that fit in the cluster.
 When no node takes a pod in 90 seconds, `make` deletes the pod, and the run shows as failed
