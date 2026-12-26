@@ -207,9 +207,20 @@ func TestMakeNoRoom(t *testing.T) {
 		}
 	}
 
+	// The delete does not depend on the time of the work, which ends here before the wait.
 	f := newAPI(t)
 	f.full = true
 	h, stderr := testHandler()
+	h.work, h.room = 500*time.Millisecond, time.Minute
+	code, out := serve(t, h, stderr, "make", f.settings(t), makeRequest())
+	wantFailure(t, code, out, contracts.FailureLimit, want)
+	if len(f.pods) != 0 {
+		t.Error("the pod stays after the end of the work")
+	}
+
+	f = newAPI(t)
+	f.full = true
+	h, stderr = testHandler()
 	h.room = time.Minute
 	reads := 0
 	f.hook = func(w http.ResponseWriter, r *http.Request) bool {
@@ -228,7 +239,7 @@ func TestMakeNoRoom(t *testing.T) {
 		}
 		return false
 	}
-	code, out := serve(t, h, stderr, "make", f.settings(t), makeRequest())
+	code, out = serve(t, h, stderr, "make", f.settings(t), makeRequest())
 	wantMade(t, code, out)
 }
 
