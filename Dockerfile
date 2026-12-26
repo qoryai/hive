@@ -1,6 +1,8 @@
 # The container image of qory-provisioner, built from cmd/qory-provisioner. Its command
 # is qory-provisioner serve. The image also contains the EC2 machine adapter,
-# /usr/local/bin/qory-machines-aws-ec2, built from cmd/qory-machines-aws-ec2.
+# /usr/local/bin/qory-machines-aws-ec2, built from cmd/qory-machines-aws-ec2, and the
+# Kubernetes machine adapter, /usr/local/bin/qory-machines-kubernetes, built from
+# cmd/qory-machines-kubernetes.
 #
 # Build from the repository's root:
 #
@@ -22,7 +24,7 @@
 # linux/amd64 and linux/arm64 from these pins.
 
 # The build stage runs on the platform of the machine that builds, BUILDPLATFORM, which
-# docker buildx sets, and cross-compiles both programs for the platform of the image,
+# docker buildx sets, and cross-compiles the programs for the platform of the image,
 # TARGETOS and TARGETARCH below.
 FROM --platform=$BUILDPLATFORM golang:1.27.4-trixie@sha256:f18c3d73a184fb0582828510722e723b63a93f7188d11dd223d9be6f6880e65d AS build
 
@@ -44,6 +46,8 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldfl
       -o /out/qory-provisioner ./cmd/qory-provisioner
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "-s -w" \
       -o /out/qory-machines-aws-ec2 ./cmd/qory-machines-aws-ec2
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags "-s -w" \
+      -o /out/qory-machines-kubernetes ./cmd/qory-machines-kubernetes
 
 # The state directory, 0700; it is given to the nonroot user below. /out/var/lib/ is
 # copied whole, so the directory keeps its mode.
@@ -54,6 +58,7 @@ FROM gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55
 
 COPY --from=build /out/qory-provisioner /qory-provisioner
 COPY --from=build /out/qory-machines-aws-ec2 /usr/local/bin/qory-machines-aws-ec2
+COPY --from=build /out/qory-machines-kubernetes /usr/local/bin/qory-machines-kubernetes
 
 # The start unit and the swap unit of each machine that the provisioner makes, the
 # engine hook for Docker and the start-data unit for EC2. The provisioner does not run
