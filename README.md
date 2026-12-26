@@ -529,6 +529,11 @@ the run starts with. The image contains it at `/usr/local/bin/qory-machines-kube
 use it, set `adapter.command` to that path, and `adapter.settings` to the path of its
 settings file, `kubernetes.json`.
 
+The cluster must support
+[user namespaces for pods](https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/)
+(`hostUsers: false`): Kubernetes 1.36, or an earlier version with the feature gate
+`UserNamespacesSupport` on, Linux 6.3 on the nodes, and containerd 2.0 or CRI-O 1.25.
+
 ### Settings
 
 ```json
@@ -544,7 +549,9 @@ settings file, `kubernetes.json`.
 }
 ```
 
-- `namespace`: the namespace of the run pods. Use it for nothing else. Required.
+- `namespace`: the namespace of the run pods. Use it for nothing else. Required. Set the
+  label `pod-security.kubernetes.io/enforce: baseline` on it: without the label, someone
+  with a stolen Hive token can take over a node.
 - `image`: the machine image, `images/machine` of
   [qory](https://github.com/qoryai/qory), pinned by its digest. Required.
 - `image_pull_secret`: the name of the Secret in `namespace` that pulls `image`. Optional.
@@ -565,7 +572,9 @@ settings file, `kubernetes.json`.
 ### Access
 
 Without `kubeconfig`, the adapter uses the service account of Hive's pod, with the token
-and the certificate authority that Kubernetes mounts there.
+and the certificate authority that Kubernetes mounts there. In both cases, keep Hive's
+service account in another namespace than `namespace`. Otherwise someone with its token can
+get a token that does not expire.
 
 With `kubeconfig`, it uses the current context of that file. The cluster can have `server`,
 an `https` address, `certificate-authority-data` and `tls-server-name`. The user must have a
@@ -592,24 +601,28 @@ rules:
     verbs: [create]
 ```
 
-Protect Hive's token as a secret. With it, someone can start and end run pods and read
-their logs. It has no right to read a Secret, but a pod that it creates can mount one of
-`namespace` by its name.
+Protect Hive's token as a secret. With it, someone can start pods in `namespace`, also
+without the sandbox, end runs and read their logs. Such a pod can mount a Secret of
+`namespace` by its name: the pull secret, or the one of a run that is starting, whose run
+code then works for that person.
 
 `check` tests the access, the rights, the settings and `run_files`, and makes nothing. It
 does not test that the image can be pulled, or that a node has room for `largest_machine`.
 
 ### What the network must block
 
-A run pod may reach the gateway and nothing else. Use a NetworkPolicy that allows only the
-gateway's address and port, and a network plugin that applies it also to root in the pod. It
-must block:
+A run pod may reach the gateway and nothing else, and nothing may connect to it. Use a
+NetworkPolicy that selects every pod of `namespace` and allows only connections to the
+gateway's address and port, and a network plugin that applies it also to root in the pod.
+Together they must block:
 
 - the Kubernetes API,
 - the cloud's metadata address, `169.254.169.254`,
-- the node of the pod: its ports, such as the kubelet's 10250, and ping,
-- IPv6, also between the pod and its node,
-- the internet and other pods,
+- all ports of all nodes, such as the kubelet's 10250, and ping,
+- IPv6, also between the pod and its node: by the policy, or off on the node. Off in the pod
+  alone is not enough,
+- the internet and other pods, also DNS and other UDP,
+- connections from anywhere to a run pod,
 - packets with a sender address that is not the pod's.
 
 Before its run starts, each pod tests the Kubernetes API, the metadata address, the node's
