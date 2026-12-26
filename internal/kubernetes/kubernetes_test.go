@@ -486,8 +486,6 @@ func TestLog(t *testing.T) {
 	const run = `"containerStatuses": [{"name": "run", "state": {"running": {}}}]`
 	const wallFailed = `{"phase": "Failed", "initContainerStatuses": [{"name": "wall", "state": {"terminated": {"exitCode": 1, "reason": "Error"}}}], "containerStatuses": [{"name": "run", "state": {"waiting": {"reason": "PodInitializing"}}}]}`
 	const killed = `{"phase": "Failed", "containerStatuses": [{"name": "run", "state": {"terminated": {"exitCode": 137, "reason": "OOMKilled"}}}]}`
-	const evicted = `{"phase": "Failed", "reason": "Evicted", "message": "Pod ephemeral local storage usage exceeds the total limit of containers 40Gi. "}`
-	const removed = "unable to retrieve container logs for containerd://0123456789abcdef"
 	logFails := func(code int, reason string) func(http.ResponseWriter, *http.Request) bool {
 		return on("GET", podsPath+"/"+testPod+"/log", func(w http.ResponseWriter, _ *http.Request) { status(w, code, reason, "example") })
 	}
@@ -504,10 +502,8 @@ func TestLog(t *testing.T) {
 		{"start error", `{"phase": "Failed", "containerStatuses": [{"name": "run", "state": {"terminated": {"exitCode": 128, "reason": "StartError", "message": "no such file"}}}]}`, "",
 			"Kubernetes could not start the run: StartError: no such file\n", false, nil},
 		{"killed", killed, "no line feed", "no line feed\nKubernetes ended the run: OOMKilled\n", false, nil},
-		{"evicted", evicted, "line\n", "line\nKubernetes ended the run: Evicted: Pod ephemeral local storage usage exceeds the total limit of containers 40Gi. \n", false, nil},
-		{"evicted, no log left", evicted, "", "Kubernetes ended the run: Evicted: Pod ephemeral local storage usage exceeds the total limit of containers 40Gi. \n", true, logFails(400, "BadRequest")},
-		{"evicted, container removed", evicted, removed, "Kubernetes ended the run: Evicted: Pod ephemeral local storage usage exceeds the total limit of containers 40Gi. \n", true, nil},
-		{"that text in a log", killed, "line\n" + removed + "\n", "line\n" + removed + "\nKubernetes ended the run: OOMKilled\n", false, nil},
+		{"no log left", killed, "", "Kubernetes ended the run: OOMKilled\n", true, logFails(400, "BadRequest")},
+		{"container not found", killed, "", "Kubernetes ended the run: OOMKilled\n", true, logFails(404, "NotFound")},
 		{"NUL", `{"phase": "Running", ` + run + `}`, "a\x00b\xff", "a\uFFFDb\uFFFD", false, nil},
 	} {
 		f := newAPI(t)
@@ -559,12 +555,6 @@ func TestLog(t *testing.T) {
 		wantFailure(t, code, out, tc.kind, "")
 	}
 
-	f.setHook(nil)
-	f.set(t, testPod, testDispatchID, `{"phase": "Succeeded", `+run+`}`)
-	f.logs["run"] = removed + "\n"
-	code, out = serve(t, h, stderr, "log", f.settings(t), idRequest)
-	wantFailure(t, code, out, contracts.FailureOther, "Check the pod's node if this repeats: Kubernetes has no log of the pod's container any more.")
-
 	f = newAPI(t)
 	code, out = serve(t, h, stderr, "log", f.settings(t), idRequest)
 	wantFailure(t, code, out, contracts.FailureOther, "Check the Kubernetes API: get pods failed: ")
@@ -572,6 +562,48 @@ func TestLog(t *testing.T) {
 	wantFailure(t, code, out, contracts.FailureOther, "Check kubernetes.json and the pool: ")
 	if f.count("GET") != 1 {
 		t.Errorf("requests %q, want none for another id", f.requests)
+	}
+}
+
+// TestEvicted pins an evicted pod whose run worked for an hour and has no time of its end:
+// it is running for 90 seconds, in which the log is the cause alone, and then stopped. log
+// does not ask for the container's log, in whose place the node returns another text.
+func TestEvicted(t *testing.T) {
+	f := newAPI(t)
+	h, stderr := testHandler()
+	path := f.settings(t)
+	f.set(t, testPod, testDispatchID, `{
+	  "phase": "Failed", "reason": "Evicted", "message": "Pod ephemeral local storage usage exceeds the total limit of containers 1Gi. ",
+	  "conditions": [
+	    {"type": "PodReadyToStartContainers", "status": "False", "lastTransitionTime": "2026-01-02T04:05:46Z"},
+	    {"type": "Initialized", "status": "True", "lastTransitionTime": "2026-01-02T03:05:21Z"},
+	    {"type": "Ready", "status": "False", "reason": "PodFailed", "lastTransitionTime": "2026-01-02T04:05:46Z"},
+	    {"type": "ContainersReady", "status": "False", "reason": "PodFailed", "lastTransitionTime": "2026-01-02T04:05:46Z"},
+	    {"type": "PodScheduled", "status": "True", "lastTransitionTime": "2026-01-02T03:05:13Z"}
+	  ],
+	  "initContainerStatuses": [{"name": "wall", "lastState": {}, "state": {"terminated": {"exitCode": 0, "reason": "Completed", "startedAt": "2026-01-02T03:05:13Z", "finishedAt": "2026-01-02T03:05:20Z"}}}],
+	  "containerStatuses": [{"name": "run", "restartCount": 1, "state": {"terminated": {
+	    "exitCode": 137, "reason": "ContainerStatusUnknown", "message": "The container could not be located when the pod was terminated", "startedAt": null, "finishedAt": null}}}]
+	}`)
+	f.logs["run"] = "unable to retrieve container logs for containerd://0123456789abcdef"
+	end := time.Date(2026, 1, 2, 4, 5, 46, 0, time.UTC)
+	for _, step := range []struct {
+		after time.Duration
+		state string
+	}{{time.Second, contracts.MachineRunning}, {89 * time.Second, contracts.MachineRunning}, {90 * time.Second, contracts.MachineStopped}} {
+		h.now = func() time.Time { return end.Add(step.after) }
+		code, out := serve(t, h, stderr, "list", path, listRequest)
+		if code != 0 || !strings.Contains(out, `"state":"`+step.state+`"`) {
+			t.Errorf("%s after the end: exit status %d, output %s, want %s", step.after, code, out, step.state)
+		}
+		code, out = serve(t, h, stderr, "log", path, idRequest)
+		a, err := adapterio.DecodeLogAnswer([]byte(out))
+		if want := "Kubernetes ended the run: Evicted: Pod ephemeral local storage usage exceeds the total limit of containers 1Gi. \n"; code != 0 || err != nil || a.Log != want || !a.Truncated {
+			t.Errorf("%s after the end: exit status %d, log %q, truncated %t, error %v", step.after, code, a.Log, a.Truncated, err)
+		}
+	}
+	if n := f.count("GET " + podsPath + "/" + testPod + "/log"); n != 0 {
+		t.Errorf("%d requests for the log, want none", n)
 	}
 }
 

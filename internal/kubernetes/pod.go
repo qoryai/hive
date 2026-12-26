@@ -287,6 +287,11 @@ func (p pod) state(now time.Time) string {
 	return contracts.MachineStarting
 }
 
+// evicted is whether Kubernetes evicted the pod.
+func (p pod) evicted() bool {
+	return p.Status.Phase == "Failed" && p.Status.Reason == "Evicted"
+}
+
 // logContainer is the container whose log is the machine's log: wall when the network
 // test failed, else run, or "" while run has not started.
 func (p pod) logContainer() string {
