@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -255,10 +256,15 @@ func (h *Handler) List(ctx context.Context, path string, req contracts.MachinesL
 	return a, nil
 }
 
+// noLog is the text that the node returns in place of the log of a container that it has
+// removed.
+var noLog = regexp.MustCompile(`^unable to retrieve container logs for \S+\n?$`)
+
 // Log reads the log of the run, or of the network test when that failed, and keeps the
 // end that fits a log answer, as adapterio.LogAnswer cuts it. The log is empty before the
 // run starts. When Kubernetes ended the pod or cannot start it, the last line is the
-// cause; it is the whole log when Kubernetes has no log of the pod any more.
+// cause; it is the whole log when Kubernetes has no log of the pod any more. With no log and
+// no cause, Log fails, so that the provisioner keeps the copy that it has.
 func (h *Handler) Log(ctx context.Context, path string, req contracts.MachinesLog) (contracts.MachinesLogAnswer, error) {
 	none := contracts.MachinesLogAnswer{}
 	ctx, cancel := context.WithTimeout(ctx, commandTime)
@@ -280,11 +286,13 @@ func (h *Handler) Log(ctx context.Context, path string, req contracts.MachinesLo
 	if container := p.logContainer(); container != "" {
 		tail, cut, err = c.podLog(ctx, req.ID, container)
 		var e *callError
-		if err != nil && cause != "" && errors.As(err, &e) && (e.code == http.StatusBadRequest || e.code == http.StatusNotFound) {
-			// The pod's node has no log of it any more.
-			tail, cut, err = nil, true, nil
-		}
-		if err != nil {
+		removed := err == nil && noLog.Match(tail)
+		switch {
+		case cause != "" && (removed || errors.As(err, &e) && (e.code == http.StatusBadRequest || e.code == http.StatusNotFound)):
+			tail, cut = nil, true
+		case removed:
+			return none, &adapterio.Failure{Kind: contracts.FailureOther, Message: "Check the pod's node if this repeats: Kubernetes has no log of the pod's container any more."}
+		case err != nil:
 			return none, err
 		}
 	}

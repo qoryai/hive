@@ -202,9 +202,10 @@ type pod struct {
 		Reason     string `json:"reason"`
 		Message    string `json:"message"`
 		Conditions []struct {
-			Type    string `json:"type"`
-			Status  string `json:"status"`
-			Message string `json:"message"`
+			Type    string    `json:"type"`
+			Status  string    `json:"status"`
+			Message string    `json:"message"`
+			Changed time.Time `json:"lastTransitionTime"`
 		} `json:"conditions"`
 		InitContainers []containerStatus `json:"initContainerStatuses"`
 		Containers     []containerStatus `json:"containerStatuses"`
@@ -248,6 +249,25 @@ func (p pod) scheduled() (bool, string) {
 // the pod as running.
 const logGrace = 90 * time.Second
 
+// ended is the time at which the pod's last container ended, or the zero time. The run's
+// container of an evicted pod can have no time of its end, so ended also reads the
+// condition Ready, which turns False when the pod ends. When the run never started, that
+// condition is older than the end of the network test.
+func (p pod) ended() time.Time {
+	var end time.Time
+	for _, c := range p.containers() {
+		if t := c.State.Terminated; t != nil && t.Finished.After(end) {
+			end = t.Finished
+		}
+	}
+	for _, c := range p.Status.Conditions {
+		if c.Type == "Ready" && c.Changed.After(end) {
+			end = c.Changed
+		}
+	}
+	return end
+}
+
 // state is the pod's state in a list answer at the time now. A finished pod counts as
 // running until its log was read, 90 seconds: the provisioner reads a running machine's
 // log at each watch, a little over 60 seconds apart, and of a stopped machine it uploads
@@ -257,13 +277,7 @@ func (p pod) state(now time.Time) string {
 	case !p.Metadata.Deleted.IsZero():
 		return contracts.MachineDeleting
 	case p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed":
-		var end time.Time
-		for _, c := range p.containers() {
-			if t := c.State.Terminated; t != nil && t.Finished.After(end) {
-				end = t.Finished
-			}
-		}
-		if end.IsZero() || now.Sub(end) >= logGrace {
+		if end := p.ended(); end.IsZero() || now.Sub(end) >= logGrace {
 			return contracts.MachineStopped
 		}
 		return contracts.MachineRunning

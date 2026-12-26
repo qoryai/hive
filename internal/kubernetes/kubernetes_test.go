@@ -422,6 +422,18 @@ func TestList(t *testing.T) {
 		return `{"phase": "` + phase + `", "initContainerStatuses": [{"name": "wall", "state": {"terminated": {"exitCode": 0, "finishedAt": "2026-01-02T03:05:00Z"}}}],
 		  "containerStatuses": [{"name": "run", "state": {"terminated": {"exitCode": 1, "finishedAt": "` + at + `"}}}]}`
 	}
+	// An evicted pod whose run has no time of its end, and one whose network test failed.
+	evicted := func(ago time.Duration) string {
+		return `{"phase": "Failed", "reason": "Evicted", "conditions": [{"type": "Initialized", "status": "True", "lastTransitionTime": "2026-01-02T03:00:00Z"},
+		    {"type": "Ready", "status": "False", "lastTransitionTime": "` + now.Add(-ago).Format(time.RFC3339) + `"}],
+		  "initContainerStatuses": [{"name": "wall", "state": {"terminated": {"exitCode": 0, "finishedAt": "2026-01-02T03:00:00Z"}}}],
+		  "containerStatuses": [{"name": "run", "state": {"terminated": {"exitCode": 137, "reason": "ContainerStatusUnknown", "finishedAt": null}}}]}`
+	}
+	wallFailed := func(ago time.Duration) string {
+		return `{"phase": "Failed", "conditions": [{"type": "Ready", "status": "False", "lastTransitionTime": "2026-01-02T03:04:05Z"}],
+		  "initContainerStatuses": [{"name": "wall", "state": {"terminated": {"exitCode": 1, "finishedAt": "` + now.Add(-ago).Format(time.RFC3339) + `"}}}],
+		  "containerStatuses": [{"name": "run", "state": {"waiting": {"reason": "PodInitializing"}}}]}`
+	}
 	want := map[string]string{}
 	for i, tc := range []struct{ status, state string }{
 		{`{"phase": "Pending"}`, contracts.MachineStarting},
@@ -433,7 +445,10 @@ func TestList(t *testing.T) {
 		{ended("Succeeded", 90*time.Second), contracts.MachineStopped},
 		{ended("Failed", time.Hour), contracts.MachineStopped},
 		{`{"phase": "Failed", "reason": "Evicted"}`, contracts.MachineStopped},
-		{`{"phase": "Failed", "initContainerStatuses": [{"name": "wall", "state": {"terminated": {"exitCode": 1, "finishedAt": "2026-01-02T03:59:30Z"}}}]}`, contracts.MachineRunning},
+		{evicted(time.Second), contracts.MachineRunning},
+		{evicted(90 * time.Second), contracts.MachineStopped},
+		{wallFailed(time.Second), contracts.MachineRunning},
+		{wallFailed(90 * time.Second), contracts.MachineStopped},
 	} {
 		id := fmt.Sprintf("dp_%016d", i)
 		f.set(t, podName(id), id, tc.status)
@@ -472,6 +487,7 @@ func TestLog(t *testing.T) {
 	const wallFailed = `{"phase": "Failed", "initContainerStatuses": [{"name": "wall", "state": {"terminated": {"exitCode": 1, "reason": "Error"}}}], "containerStatuses": [{"name": "run", "state": {"waiting": {"reason": "PodInitializing"}}}]}`
 	const killed = `{"phase": "Failed", "containerStatuses": [{"name": "run", "state": {"terminated": {"exitCode": 137, "reason": "OOMKilled"}}}]}`
 	const evicted = `{"phase": "Failed", "reason": "Evicted", "message": "Pod ephemeral local storage usage exceeds the total limit of containers 40Gi. "}`
+	const removed = "unable to retrieve container logs for containerd://0123456789abcdef"
 	logFails := func(code int, reason string) func(http.ResponseWriter, *http.Request) bool {
 		return on("GET", podsPath+"/"+testPod+"/log", func(w http.ResponseWriter, _ *http.Request) { status(w, code, reason, "example") })
 	}
@@ -490,6 +506,8 @@ func TestLog(t *testing.T) {
 		{"killed", killed, "no line feed", "no line feed\nKubernetes ended the run: OOMKilled\n", false, nil},
 		{"evicted", evicted, "line\n", "line\nKubernetes ended the run: Evicted: Pod ephemeral local storage usage exceeds the total limit of containers 40Gi. \n", false, nil},
 		{"evicted, no log left", evicted, "", "Kubernetes ended the run: Evicted: Pod ephemeral local storage usage exceeds the total limit of containers 40Gi. \n", true, logFails(400, "BadRequest")},
+		{"evicted, container removed", evicted, removed, "Kubernetes ended the run: Evicted: Pod ephemeral local storage usage exceeds the total limit of containers 40Gi. \n", true, nil},
+		{"that text in a log", killed, "line\n" + removed + "\n", "line\n" + removed + "\nKubernetes ended the run: OOMKilled\n", false, nil},
 		{"NUL", `{"phase": "Running", ` + run + `}`, "a\x00b\xff", "a\uFFFDb\uFFFD", false, nil},
 	} {
 		f := newAPI(t)
@@ -540,6 +558,12 @@ func TestLog(t *testing.T) {
 		code, out := serve(t, h, stderr, "log", f.settings(t), idRequest)
 		wantFailure(t, code, out, tc.kind, "")
 	}
+
+	f.setHook(nil)
+	f.set(t, testPod, testDispatchID, `{"phase": "Succeeded", `+run+`}`)
+	f.logs["run"] = removed + "\n"
+	code, out = serve(t, h, stderr, "log", f.settings(t), idRequest)
+	wantFailure(t, code, out, contracts.FailureOther, "Check the pod's node if this repeats: Kubernetes has no log of the pod's container any more.")
 
 	f = newAPI(t)
 	code, out = serve(t, h, stderr, "log", f.settings(t), idRequest)
