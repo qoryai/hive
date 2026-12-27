@@ -12,8 +12,11 @@
 # linux/amd64,linux/arm64. The build stage runs on the building machine's platform, and
 # Go cross-compiles the programs, so nothing runs under emulation.
 #
-# .github/workflows/prerelease.yml publishes the image for both platforms, tags it only
-# sha-<the commit's first 7 characters>, and prints the digest in the run's summary.
+# A release publishes the image for both platforms to ghcr.io/qoryai/hive:
+# .github/workflows/release.yml tags the image of the git tag vX.Y.Z as X.Y.Z, X.Y and
+# latest. .github/workflows/prerelease.yml publishes a pre-release image for both
+# platforms to the same package, tags it only sha-<the commit's first 7 characters>, and
+# prints the digest in the run's summary.
 #
 # The programs run as distroless's nonroot user, uid 65532 and gid 65532. The state
 # directory /var/lib/qory-provisioner belongs to that user and is 0700.
@@ -35,8 +38,9 @@ COPY go.mod go.sum* ./
 RUN go mod download
 COPY . .
 
-# The build sets the program's version to this value: sha-<the commit's first 7
-# characters> for a pre-release image, and dev when none is given.
+# The build sets the program's version to this value: X.Y.Z for a release's image,
+# sha-<the commit's first 7 characters> for a pre-release image, and dev when none is
+# given.
 ARG VERSION=dev
 # The platform of the image, which docker buildx sets from --platform, or to the platform
 # of the machine that builds when no --platform is given.

@@ -30,7 +30,8 @@ concurrency:
 # and cross-compiles for each, so nothing runs under emulation. It publishes the image
 # to ghcr.io/qoryai/hive, tagged only sha-<the commit's first 7 characters>, and prints
 # its digest in the run's summary. Pull the image by that digest, as
-# ghcr.io/qoryai/hive@sha256:<digest>; the tag is for people to read.
+# ghcr.io/qoryai/hive@sha256:<digest>; the tag is for people to read. release.yml
+# publishes the image of a release to the same package.
 #
 # No job deletes old images: old sha- tags are deleted by hand, in the package's settings
 # on GitHub.
@@ -74,8 +75,8 @@ jobs:
 
       # Both platforms in one image index, pushed by digest alone: no tag names the image
       # until both are built. The build sets the program's version to sha-<7>. The labels
-      # give the image's revision and source, and no version, as no release names the
-      # image; the build uses the GitHub Actions cache in the scope provisioner-image.
+      # give the image's revision and source, and no version, as a pre-release image has
+      # none; the build uses the GitHub Actions cache in the scope provisioner-image.
       - name: Build and push by digest
         id: build
         uses: docker/build-push-action@v7
