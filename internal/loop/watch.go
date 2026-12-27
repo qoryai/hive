@@ -196,7 +196,7 @@ func (l *loop) adopt(ctx context.Context, e journal.Entry, m contracts.Machine, 
 
 // watchEntry acts on the made or dispatched entry e, given the lookup of its machine
 // m. While the machine runs, also in the [StopWait] after its dispatch ended, each
-// watch reads its log first, as [loop.keepLog] does, so that the cleanup uploads the
+// watch reads its log first, as [loop.keepLog] does, so that the cleanup can upload the
 // end of the run.
 func (l *loop) watchEntry(ctx context.Context, e journal.Entry, m contracts.Machine, found bool) {
 	attrs := []any{slog.String("dispatch_id", e.DispatchID), slog.String("machine_id", e.MachineID)}
@@ -231,18 +231,12 @@ func (l *loop) watchEntry(ctx context.Context, e journal.Entry, m contracts.Mach
 }
 
 // keepLog reads the log of the running machine id, and keeps the answer in lastLogs
-// when its log has text, for [loop.uploadLog]. After a stop, a vendor can return only
-// the console output that it kept from the boot, so the copy read while the machine ran
-// contains the end of the run. A failed or empty read keeps the earlier copy, is not
-// logged and does not count as an empty read.
+// when its log has text, for [loop.uploadLog]. A failed or empty read keeps the earlier
+// copy, is not logged and does not count as an empty read.
 func (l *loop) keepLog(ctx context.Context, machineID string) {
-	got, err := l.Machines.Log(ctx, machineID)
-	if err != nil || got.Log == "" {
-		return
+	if got, err := l.Machines.Log(ctx, machineID); err == nil && got.Log != "" {
+		l.setLastLog(machineID, got)
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.lastLogs[machineID] = got
 }
 
 // inJournal is whether the journal has the entry e, unchanged.
@@ -736,11 +730,14 @@ func (l *loop) lastMachineEnd(dispatchID string) string {
 	return l.sentEnd[dispatchID]
 }
 
-// uploadLog uploads the log of the machine for the dispatch: the copy in lastLogs,
-// which a watch read while the machine ran, or else the log that uploadLog reads now.
+// uploadLog uploads the log of the machine for the dispatch. It reads the log once more,
+// unless the copy in lastLogs is final. After a stop, a vendor can return only the console
+// output from the boot, so the read takes the place of an earlier copy only when it is
+// final and has text. It then becomes the copy, so an upload at a later watch reads
+// nothing. With no copy, uploadLog uploads what it read, and nothing after a failed read.
 // A log that the answer marks truncated, or that is at the adapter's bound of
-// [adapterio.MaxLog] bytes, is uploaded as truncated. An empty log uploads nothing and
-// returns later, so the next watch reads it again, until the empty read number
+// [adapterio.MaxLog] bytes, is uploaded as truncated. With no copy, an empty log uploads
+// nothing and returns later, so the next watch reads it again, until the empty read number
 // [EmptyLogReads] uploads it. A failed upload returns later too, so the next watch
 // uploads the log again, until the failed upload number [LogUploads].
 // [ErrMachineLogExists] counts as uploaded, and [ErrForbidden] as the last failed
@@ -749,15 +746,23 @@ func (l *loop) lastMachineEnd(dispatchID string) string {
 // lastLogs.
 func (l *loop) uploadLog(ctx context.Context, dispatchID, machineID string, attrs []any) (later bool) {
 	got, kept := l.lastLog(machineID)
-	if !kept {
-		var err error
-		if got, err = l.Machines.Log(ctx, machineID); err != nil {
+	if !got.Final {
+		read, err := l.Machines.Log(ctx, machineID)
+		if err != nil {
 			l.Log.Warn("reading a machine's log failed", append(attrs, errorAttr(err, nil))...)
-			return false
 		}
-		if got.Log == "" && l.countEmptyLog(machineID) < EmptyLogReads {
+		switch {
+		case err == nil && read.Final && read.Log != "":
+			got = read
+			l.setLastLog(machineID, read)
+		case kept:
+		case err != nil:
+			return false
+		case read.Log == "" && l.countEmptyLog(machineID) < EmptyLogReads:
 			l.Log.Info("the machine's log is empty, and the next watch reads it again", attrs...)
 			return true
+		default:
+			got = read
 		}
 	}
 	err := l.Apiary.MachineLog(ctx, dispatchID, got.Log, got.Truncated || len(got.Log) >= adapterio.MaxLog)
@@ -782,6 +787,13 @@ func (l *loop) lastLog(machineID string) (contracts.MachinesLogAnswer, bool) {
 	defer l.mu.Unlock()
 	got, ok := l.lastLogs[machineID]
 	return got, ok
+}
+
+// setLastLog makes got the copy of the machine id's log in lastLogs.
+func (l *loop) setLastLog(machineID string, got contracts.MachinesLogAnswer) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lastLogs[machineID] = got
 }
 
 // hasLaterLog is whether a read of the machine id's log returned an empty log, or its

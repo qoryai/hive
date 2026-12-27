@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -415,46 +416,21 @@ func TestCheckFullQuota(t *testing.T) {
 func TestList(t *testing.T) {
 	f := newAPI(t)
 	h, stderr := testHandler()
-	now := time.Date(2026, 1, 2, 4, 0, 0, 0, time.UTC)
-	h.now = func() time.Time { return now }
-	ended := func(phase string, ago time.Duration) string {
-		at := now.Add(-ago).Format(time.RFC3339)
-		return `{"phase": "` + phase + `", "initContainerStatuses": [{"name": "wall", "state": {"terminated": {"exitCode": 0, "finishedAt": "2026-01-02T03:05:00Z"}}}],
-		  "containerStatuses": [{"name": "run", "state": {"terminated": {"exitCode": 1, "finishedAt": "` + at + `"}}}]}`
-	}
-	// An evicted pod whose run has no time of its end, and one whose network test failed.
-	evicted := func(ago time.Duration) string {
-		return `{"phase": "Failed", "reason": "Evicted", "conditions": [{"type": "Initialized", "status": "True", "lastTransitionTime": "2026-01-02T03:00:00Z"},
-		    {"type": "Ready", "status": "False", "lastTransitionTime": "` + now.Add(-ago).Format(time.RFC3339) + `"}],
-		  "initContainerStatuses": [{"name": "wall", "state": {"terminated": {"exitCode": 0, "finishedAt": "2026-01-02T03:00:00Z"}}}],
-		  "containerStatuses": [{"name": "run", "state": {"terminated": {"exitCode": 137, "reason": "ContainerStatusUnknown", "finishedAt": null}}}]}`
-	}
-	wallFailed := func(ago time.Duration) string {
-		return `{"phase": "Failed", "conditions": [{"type": "Ready", "status": "False", "lastTransitionTime": "2026-01-02T03:04:05Z"}],
-		  "initContainerStatuses": [{"name": "wall", "state": {"terminated": {"exitCode": 1, "finishedAt": "` + now.Add(-ago).Format(time.RFC3339) + `"}}}],
-		  "containerStatuses": [{"name": "run", "state": {"waiting": {"reason": "PodInitializing"}}}]}`
-	}
 	want := map[string]string{}
 	for i, tc := range []struct{ status, state string }{
 		{`{"phase": "Pending"}`, contracts.MachineStarting},
 		{`{}`, contracts.MachineStarting},
 		{`{"phase": "Running"}`, contracts.MachineRunning},
 		{`{"phase": "Unknown"}`, contracts.MachineRunning},
-		{ended("Succeeded", 89*time.Second), contracts.MachineRunning},
-		{ended("Failed", 89*time.Second), contracts.MachineRunning},
-		{ended("Succeeded", 90*time.Second), contracts.MachineStopped},
-		{ended("Failed", time.Hour), contracts.MachineStopped},
+		{`{"phase": "Succeeded"}`, contracts.MachineStopped},
+		{`{"phase": "Failed"}`, contracts.MachineStopped},
 		{`{"phase": "Failed", "reason": "Evicted"}`, contracts.MachineStopped},
-		{evicted(time.Second), contracts.MachineRunning},
-		{evicted(90 * time.Second), contracts.MachineStopped},
-		{wallFailed(time.Second), contracts.MachineRunning},
-		{wallFailed(90 * time.Second), contracts.MachineStopped},
 	} {
 		id := fmt.Sprintf("dp_%016d", i)
 		f.set(t, podName(id), id, tc.status)
 		want[podName(id)] = tc.state
 	}
-	p := f.set(t, "dp-000000000000000d", "dp_000000000000000d", ended("Succeeded", time.Hour))
+	p := f.set(t, "dp-000000000000000d", "dp_000000000000000d", `{"phase": "Succeeded"}`)
 	p["metadata"].(map[string]any)["deletionTimestamp"] = "2026-01-02T03:05:05Z"
 	want["dp-000000000000000d"] = contracts.MachineDeleting
 	f.set(t, "example-pod", "example", `{"phase": "Running"}`)
@@ -480,11 +456,13 @@ func TestList(t *testing.T) {
 	}
 }
 
-// TestLog pins the log of the network test and of the run, the line on the cause, and the
-// failures.
+// TestLog pins the log of the network test and of the run, the line on the cause, that the
+// log of a finished pod alone is final, and the failures.
 func TestLog(t *testing.T) {
 	const run = `"containerStatuses": [{"name": "run", "state": {"running": {}}}]`
 	const wallFailed = `{"phase": "Failed", "initContainerStatuses": [{"name": "wall", "state": {"terminated": {"exitCode": 1, "reason": "Error"}}}], "containerStatuses": [{"name": "run", "state": {"waiting": {"reason": "PodInitializing"}}}]}`
+	finished := regexp.MustCompile(`^{"phase": "(Succeeded|Failed)"`)
+	const succeeded = `{"phase": "Succeeded", "containerStatuses": [{"name": "run", "state": {"terminated": {"exitCode": 0, "reason": "Completed"}}}]}`
 	const killed = `{"phase": "Failed", "containerStatuses": [{"name": "run", "state": {"terminated": {"exitCode": 137, "reason": "OOMKilled"}}}]}`
 	logFails := func(code int, reason string) func(http.ResponseWriter, *http.Request) bool {
 		return on("GET", podsPath+"/"+testPod+"/log", func(w http.ResponseWriter, _ *http.Request) { status(w, code, reason, "example") })
@@ -495,6 +473,10 @@ func TestLog(t *testing.T) {
 		hook                    func(http.ResponseWriter, *http.Request) bool
 	}{
 		{"running", `{"phase": "Running", ` + run + `}`, "line\n", "line\n", false, nil},
+		{"succeeded", succeeded, "line\n", "line\n", false, nil},
+		{"succeeded with no log", succeeded, "", "", false, nil},
+		// The run ended, and Kubernetes has not finished the pod.
+		{"ends", `{"phase": "Running", "containerStatuses": [{"name": "run", "state": {"terminated": {"exitCode": 0, "reason": "Completed"}}}]}`, "line\n", "line\n", false, nil},
 		{"wall runs", `{"phase": "Pending", "initContainerStatuses": [{"name": "wall", "state": {"running": {}}}], "containerStatuses": [{"name": "run", "state": {"waiting": {"reason": "PodInitializing"}}}]}`, "x", "", false, nil},
 		{"wall failed", wallFailed, "x", "wall line\n", false, nil},
 		{"image", `{"phase": "Pending", "initContainerStatuses": [{"name": "wall", "state": {"waiting": {"reason": "ImagePullBackOff", "message": "Back-off\npulling image"}}}]}`, "x",
@@ -513,8 +495,8 @@ func TestLog(t *testing.T) {
 		f.hook = tc.hook
 		code, out := serve(t, h, stderr, "log", f.settings(t), idRequest)
 		a, err := adapterio.DecodeLogAnswer([]byte(out))
-		if code != 0 || err != nil || a.Log != tc.want || a.Truncated != tc.truncated {
-			t.Errorf("%s: exit status %d, log %q, truncated %t, error %v; want %q", tc.name, code, a.Log, a.Truncated, err, tc.want)
+		if code != 0 || err != nil || a.Log != tc.want || a.Truncated != tc.truncated || a.Final != finished.MatchString(tc.status) {
+			t.Errorf("%s: exit status %d, log %q, truncated %t, final %t, error %v; want %q", tc.name, code, a.Log, a.Truncated, a.Final, err, tc.want)
 		}
 	}
 
@@ -527,6 +509,14 @@ func TestLog(t *testing.T) {
 	a, err := adapterio.DecodeLogAnswer([]byte(out))
 	if code != 0 || err != nil || !a.Truncated || len(a.Log) != adapterio.MaxLog || !strings.HasSuffix(a.Log, "abcde\nKubernetes ended the run: OOMKilled\n") {
 		t.Errorf("a long log: exit status %d, %d bytes, truncated %t, error %v", code, len(a.Log), a.Truncated, err)
+	}
+
+	// A final answer at the bound of 1 MiB fits it.
+	f.logs["run"] = strings.Repeat("\x01", adapterio.MaxLog)
+	code, out = serve(t, h, stderr, "log", f.settings(t), idRequest)
+	a, err = adapterio.DecodeLogAnswer([]byte(out))
+	if n := len(out); code != 0 || err != nil || !a.Final || n > contracts.MaxMachinesAnswer || n < contracts.MaxMachinesAnswer-10 {
+		t.Errorf("a log at the bound: exit status %d, an answer of %d bytes, final %t, error %v", code, len(out), a.Final, err)
 	}
 
 	// A long cause is cut to one message.
@@ -565,9 +555,9 @@ func TestLog(t *testing.T) {
 	}
 }
 
-// TestEvicted pins an evicted pod whose run worked for an hour and has no time of its end:
-// it is running for 90 seconds, in which the log is the cause alone, and then stopped. log
-// does not ask for the container's log, in whose place the node returns another text.
+// TestEvicted pins an evicted pod whose run worked for an hour: it is stopped, and its final
+// log is the cause alone. log does not ask for the container's log, in whose place the node
+// returns another text.
 func TestEvicted(t *testing.T) {
 	f := newAPI(t)
 	h, stderr := testHandler()
@@ -586,49 +576,67 @@ func TestEvicted(t *testing.T) {
 	    "exitCode": 137, "reason": "ContainerStatusUnknown", "message": "The container could not be located when the pod was terminated", "startedAt": null, "finishedAt": null}}}]
 	}`)
 	f.logs["run"] = "unable to retrieve container logs for containerd://0123456789abcdef"
-	end := time.Date(2026, 1, 2, 4, 5, 46, 0, time.UTC)
-	for _, step := range []struct {
-		after time.Duration
-		state string
-	}{{time.Second, contracts.MachineRunning}, {89 * time.Second, contracts.MachineRunning}, {90 * time.Second, contracts.MachineStopped}} {
-		h.now = func() time.Time { return end.Add(step.after) }
-		code, out := serve(t, h, stderr, "list", path, listRequest)
-		if code != 0 || !strings.Contains(out, `"state":"`+step.state+`"`) {
-			t.Errorf("%s after the end: exit status %d, output %s, want %s", step.after, code, out, step.state)
-		}
-		code, out = serve(t, h, stderr, "log", path, idRequest)
-		a, err := adapterio.DecodeLogAnswer([]byte(out))
-		if want := "Kubernetes ended the run: Evicted: Pod ephemeral local storage usage exceeds the total limit of containers 1Gi. \n"; code != 0 || err != nil || a.Log != want || !a.Truncated {
-			t.Errorf("%s after the end: exit status %d, log %q, truncated %t, error %v", step.after, code, a.Log, a.Truncated, err)
-		}
+	code, out := serve(t, h, stderr, "list", path, listRequest)
+	if code != 0 || !strings.Contains(out, `"state":"stopped"`) {
+		t.Errorf("exit status %d, output %s, want stopped", code, out)
+	}
+	code, out = serve(t, h, stderr, "log", path, idRequest)
+	a, err := adapterio.DecodeLogAnswer([]byte(out))
+	if want := "Kubernetes ended the run: Evicted: Pod ephemeral local storage usage exceeds the total limit of containers 1Gi. \n"; code != 0 || err != nil || a.Log != want || !a.Truncated || !a.Final {
+		t.Errorf("exit status %d, log %q, truncated %t, final %t, error %v", code, a.Log, a.Truncated, a.Final, err)
 	}
 	if n := f.count("GET " + podsPath + "/" + testPod + "/log"); n != 0 {
 		t.Errorf("%d requests for the log, want none", n)
 	}
 }
 
-// TestDelete pins deleting, then gone, that the request sets no grace period,
-// and that an id that is not the name of a run pod is gone with no request.
+// TestDelete pins that a finished pod is gone after one delete, that a running one is
+// deleting while it exists, that the request sets no grace period, and that an id that is
+// not the name of a run pod is gone with no request. After an accepted delete, only a pod
+// that Kubernetes does not find is gone.
 func TestDelete(t *testing.T) {
 	f := newAPI(t)
 	h, stderr := testHandler()
 	path := f.settings(t)
-	f.set(t, testPod, testDispatchID, `{"phase": "Running"}`)
-	for _, want := range []string{"deleting", "gone", "gone"} {
+	const pod = podsPath + "/" + testPod
+	wantState := func(name, want string, requests ...string) {
+		t.Helper()
+		f.requests = nil
 		if code, out := serve(t, h, stderr, "delete", path, idRequest); code != 0 || out != `{"state":"`+want+`"}`+"\n" {
-			t.Errorf("exit status %d, output %s, want %s", code, out, want)
+			t.Errorf("%s: exit status %d, output %s, want %s", name, code, out, want)
+		}
+		if !reflect.DeepEqual(f.requests, requests) {
+			t.Errorf("%s: requests %q, want %q", name, f.requests, requests)
 		}
 	}
-	if want := "DELETE " + podsPath + "/" + testPod; len(f.requests) != 3 || f.requests[0] != want {
-		t.Errorf("requests %q, want 3 times %q", f.requests, want)
+	f.set(t, testPod, testDispatchID, `{"phase": "Succeeded"}`)
+	wantState("a finished pod", "gone", "DELETE "+pod, "GET "+pod)
+	wantState("no pod", "gone", "DELETE "+pod)
+	f.set(t, testPod, testDispatchID, `{"phase": "Running"}`)
+	for range 2 {
+		wantState("a running pod", "deleting", "DELETE "+pod, "GET "+pod)
 	}
+	for name, answer := range map[string]func(http.ResponseWriter, *http.Request){
+		"a failed read":            func(w http.ResponseWriter, _ *http.Request) { status(w, 500, "InternalError", "example") },
+		"a page that is not a pod": func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "example page", 404) },
+		"another pod of the name": func(w http.ResponseWriter, r *http.Request) {
+			f.set(t, testPod, testDispatchID, `{"phase": "Running"}`)["metadata"].(map[string]any)["uid"] = "uid-of-another"
+			f.serve(w, r)
+		},
+	} {
+		f.set(t, testPod, testDispatchID, `{"phase": "Succeeded"}`)
+		f.setHook(on("GET", pod, answer))
+		wantState(name, "deleting", "DELETE "+pod, "GET "+pod)
+	}
+	f.setHook(nil)
+	f.requests = nil
 	for _, id := range []string{"i-0123456789abcdef0", "..", "dp-0123456789abcdef/log"} {
 		if code, out := serve(t, h, stderr, "delete", path, `{"version": 1, "id": "`+id+`"}`); code != 0 || out != `{"state":"gone"}`+"\n" {
 			t.Errorf("%s: exit status %d, output %s", id, code, out)
 		}
 	}
-	if len(f.requests) != 3 {
-		t.Errorf("requests for another id: %q", f.requests[3:])
+	if len(f.requests) != 0 {
+		t.Errorf("requests for another id: %q", f.requests)
 	}
 
 	// A 404 that is not Kubernetes' does not say that the pod is gone.

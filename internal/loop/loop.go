@@ -30,18 +30,18 @@
 //
 // To clean up a machine, the loop uploads the machine's log to Qory Apiary, deletes the
 // machine and sends machine-end, which tells Qory Apiary how the removal went. The log
-// is the last one with text that a watch read while the machine ran. After a stop, a
-// vendor can return only the console output from the boot, so the loop reads the log
-// of a stopped machine only when no watch read one with text. Each step runs after a
-// failure of the step before it. When the delete returns gone, the loop sends gone and
-// removes the journal entry. Otherwise the entry moves to the phase deleting, and each
-// watch cleans up the machine again. A log read that failed runs again only until a
-// delete is accepted. When the post of gone fails, the entry moves to the phase ended,
-// and the watch sends gone again until Qory Apiary accepts it, with waits up to
-// [GoneRetryMax]. A claimed entry that never had a listed machine gets gone with no
-// delete once its lifetime and 15 minutes have passed. Each post of machine-end is one
-// try, the first failure pauses the posts until the next watch, and a deleting or
-// delete_failed that keeps failing stops at [MachineEndLimit].
+// is the one that the adapter marks final. Without a final one, it is the last one with
+// text that a watch read while the machine ran, because after a stop, a vendor can
+// return only the console output from the boot. Without either, it is the one that the
+// cleanup reads. Each step runs after a failure of the step before it. When the delete
+// returns gone, the loop sends gone and removes the journal entry. Otherwise the entry
+// moves to the phase deleting, and each watch cleans up the machine again. A log read
+// that failed runs again only until a delete is accepted. When the post of gone fails,
+// the entry moves to the phase ended, and the watch sends gone again until Qory Apiary
+// accepts it, with waits up to [GoneRetryMax]. A claimed entry that never had a listed
+// machine gets gone with no delete once its lifetime and 15 minutes have passed. Each
+// post of machine-end is one try, the first failure pauses the posts until the next
+// watch, and a deleting or delete_failed that keeps failing stops at [MachineEndLimit].
 //
 // When the context ends, the claim path stops claiming. A claim that has no make yet
 // is released, and a make in flight finishes and its machine is recorded. The loop
@@ -341,9 +341,10 @@ type loop struct {
 	// neither a journal entry nor a stray of that watch has it.
 	runEnds map[string]time.Time
 	// lastLogs is the last log with text that a watch read from each machine id while
-	// the machine ran, as [loop.keepLog] reads it. An id leaves at each setLogged, and
-	// at the end of a watch when neither a journal entry nor a stray of that watch has
-	// it. A restart loses the copies.
+	// the machine ran, as [loop.keepLog] reads it, or the final one that a cleanup read,
+	// as [loop.uploadLog] does. An id leaves at each setLogged, and at the end of a watch
+	// when neither a journal entry nor a stray of that watch has it. A restart loses the
+	// copies.
 	lastLogs map[string]contracts.MachinesLogAnswer
 	// sentEnd is the last machine-end state done for each entry, so that a state goes
 	// out once per change, or [machineEndStopped]. A restart starts with no record and

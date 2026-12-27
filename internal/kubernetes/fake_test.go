@@ -172,7 +172,10 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p := f.pods[name]
-		if !dry {
+		if phase := p["status"].(map[string]any)["phase"]; phase == "Running" && !dry {
+			// The pod stays for its grace period.
+			p["metadata"].(map[string]any)["deletionTimestamp"] = "2026-01-02T03:05:05Z"
+		} else if !dry {
 			delete(f.pods, name)
 			delete(f.secrets, name)
 		}

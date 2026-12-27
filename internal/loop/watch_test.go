@@ -58,8 +58,7 @@ func TestTheWatchSendsDispatchedAgain(t *testing.T) {
 // TestA410KeepsTheMachineUntilItStops keeps a running machine whose repeated
 // dispatched returns 410 gone, and keeps the other machine. Each watch reads the log of
 // each running machine. At the watch where the machine is stopped, the log read while
-// it ran is uploaded with no read of the stopped machine, the machine is deleted and
-// gone is sent, with no dispatched.
+// it ran is uploaded, the machine is deleted and gone is sent, with no dispatched.
 func TestA410KeepsTheMachineUntilItStops(t *testing.T) {
 	h := newHarness(t)
 	h.start()
@@ -85,7 +84,7 @@ func TestA410KeepsTheMachineUntilItStops(t *testing.T) {
 		"machine-end " + dispatchA + " gone",
 		"dispatched " + dispatchB + " " + machineID(2) + " " + madeType,
 	})
-	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"delete " + machineID(1), "log " + machineID(2)})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + machineID(1), "delete " + machineID(1), "log " + machineID(2)})
 	equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{dispatchA, "the end of the run\n", false}})
 	equal(t, "the journal", h.entries(), []journal.Entry{typed(dispatched(dispatchB, machineID(2)))})
 	if err := h.stop(); err != nil {
@@ -116,7 +115,7 @@ func TestA410CleansUpAfterTheStopWait(t *testing.T) {
 		"machine-log " + dispatchA + " false",
 		"machine-end " + dispatchA + " gone",
 	})
-	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + machineID(1), "delete " + machineID(1)})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + machineID(1), "log " + machineID(1), "delete " + machineID(1)})
 	equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{dispatchA, "boot\n", false}})
 	equal(t, "the journal", h.entries(), nil)
 	if len(h.find("the dispatch ended")) != 1 {
@@ -273,7 +272,7 @@ func TestAMachinePastItsLifetimeIsCleanedUp(t *testing.T) {
 		"machine-end " + dispatchA + " gone",
 		"dispatched " + dispatchB + " i-b -",
 	})
-	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-a", "delete i-a", "log i-b"})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-a", "log i-a", "delete i-a", "log i-b"})
 	equal(t, "the journal", h.entries(), []journal.Entry{short(dispatched(dispatchB, "i-b"))})
 	lines := h.find("the machine ran longer than its lifetime and 15 minutes")
 	if len(lines) != 1 || lines[0]["machine_id"] != "i-a" || lines[0]["level"] != "WARN" {
@@ -302,7 +301,7 @@ func TestAStrayIsCleanedUp(t *testing.T) {
 	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s"})
 	h.stopped("i-s")
 	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone"})
-	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"delete i-s"})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
 	equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{dispatchC, "stray log", false}})
 	equal(t, "the journal", h.entries(), nil)
 	lines := h.find("found a machine with no journal entry")
@@ -487,8 +486,9 @@ func TestAStrayThatLeavesTheListLosesItsEmptyReads(t *testing.T) {
 }
 
 // TestTheLogReadWhileTheMachineRunsIsUploaded uploads the log that a watch read while
-// the machine ran, with its truncated mark, once the machine stops, and does not read
-// the stopped machine, whose log would contain only the boot.
+// the machine ran, with its truncated mark, once the machine stops. The adapter does not
+// mark the log of the stopped machine final, as EC2, so that log, which contains only the
+// boot, is not uploaded.
 func TestTheLogReadWhileTheMachineRunsIsUploaded(t *testing.T) {
 	h := newHarness(t)
 	h.machines.setLogAnswers(logAnswer{text: "the end of the run\n", truncated: true})
@@ -499,7 +499,7 @@ func TestTheLogReadWhileTheMachineRunsIsUploaded(t *testing.T) {
 	h.tick()
 	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + machineID(1)})
 	h.stopped(machineID(1))
-	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"delete " + machineID(1)})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + machineID(1), "delete " + machineID(1)})
 	equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{dispatchA, "the end of the run\n", true}})
 	equal(t, "the journal", h.entries(), nil)
 	if err := h.stop(); err != nil {
@@ -525,13 +525,75 @@ func TestAnEmptyOrFailedReadKeepsTheEarlierLog(t *testing.T) {
 		equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + machineID(1)})
 	}
 	h.stopped(machineID(1))
-	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"delete " + machineID(1)})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + machineID(1), "delete " + machineID(1)})
 	equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{dispatchA, "the end of the run\n", false}})
 	if n := len(h.find("reading a machine's log failed")) + len(h.find("the machine's log is empty, and the next watch reads it again")); n != 0 {
 		t.Errorf("the log has %d lines for a read while the machine ran", n)
 	}
 	if err := h.stop(); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestAFinalLogIsUploadedInPlaceOfTheEarlierOne uploads the log of a stopped machine that
+// the adapter marks final in place of the one read while the machine ran, when it has
+// text. A failed read keeps the earlier log and writes one log line. An empty read keeps it
+// too, and does not leave the machine for the next watch.
+func TestAFinalLogIsUploadedInPlaceOfTheEarlierOne(t *testing.T) {
+	const earlier = "the run works\n"
+	for name, c := range map[string]struct {
+		last  logAnswer
+		want  upload
+		warns int
+	}{
+		"final":       {logAnswer{text: "the end of the run\n", truncated: true, final: true}, upload{dispatchA, "the end of the run\n", true}, 0},
+		"final empty": {logAnswer{final: true}, upload{dispatchA, earlier, false}, 0},
+		"not final":   {logAnswer{text: "boot\n"}, upload{dispatchA, earlier, false}, 0},
+		"empty":       {logAnswer{}, upload{dispatchA, earlier, false}, 0},
+		"failed":      {logAnswer{final: true, err: errors.New("the vendor did not answer")}, upload{dispatchA, earlier, false}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.machines.setLogAnswers(logAnswer{text: earlier}, c.last)
+			h.start()
+			h.claim(newClaim(dispatchA))
+			h.tick()
+			h.machines.takeCalls()
+			h.stopped(machineID(1))
+			equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + machineID(1), "delete " + machineID(1)})
+			equal(t, "the machine logs", h.apiary.takeUploads(), []upload{c.want})
+			equal(t, "the journal", h.entries(), nil)
+			if n := len(h.find("reading a machine's log failed")); n != c.warns {
+				t.Errorf("the log has %d lines for a failed read, want %d", n, c.warns)
+			}
+			if err := h.stop(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// TestAFinalLogIsReadOnce fails the uploads of a final log. The next watches upload the
+// same log with no read, which could fail, also when no watch read the log while the
+// machine ran.
+func TestAFinalLogIsReadOnce(t *testing.T) {
+	for _, earlier := range []string{"the run works\n", ""} {
+		h := newHarness(t)
+		h.apiary.logErr = errors.New("no answer from Qory Apiary")
+		h.machines.setLogAnswers(logAnswer{text: earlier}, logAnswer{text: "the end of the run\n", final: true})
+		h.start()
+		h.claim(newClaim(dispatchA))
+		h.tick()
+		h.machines.takeCalls()
+		h.stopped(machineID(1))
+		for range loop.LogUploads - 1 {
+			h.tick()
+		}
+		equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + machineID(1), "delete " + machineID(1)})
+		equal(t, "the machine logs", h.apiary.takeUploads(), slices.Repeat([]upload{{dispatchA, "the end of the run\n", false}}, loop.LogUploads))
+		if err := h.stop(); err != nil {
+			t.Error(err)
+		}
 	}
 }
 
@@ -690,30 +752,26 @@ func TestAReadErrorAfterAnEmptyLog(t *testing.T) {
 // the claim path's dispatched and that then stops, and a stray with a dispatch id. Each
 // failed upload leaves the machine for the next watch, which uploads the log again and
 // sends no machine-end, and the journal stays as it was after the first upload. The
-// next watch reads the log again, unless a watch read it while the machine ran. The
-// upload number LogUploads fails too, and the machine is deleted and gone sent in that
-// watch.
+// next watch reads the log again, because no read was final. The upload number
+// LogUploads fails too, and the machine is deleted and gone sent in that watch.
 func TestAFailedUploadIsTriedAgain(t *testing.T) {
 	for _, c := range []struct {
 		name, dispatchID, machineID string
 		// first makes the first upload of the log.
 		first func(h *harness)
-		// kept is whether a watch read the log while the machine ran, so that no upload
-		// reads it.
-		kept bool
 	}{
 		{"stopped", dispatchA, "i-a", func(h *harness) {
 			h.setEntries(dispatched(dispatchA, "i-a"))
 			h.machines.add("i-a", dispatchA, contracts.MachineStopped, epoch)
 			h.start()
 			h.tick()
-		}, false},
+		}},
 		{"claim", dispatchA, machineID(1), func(h *harness) {
 			h.apiary.setDispatched(dispatchA, loop.ErrGone)
 			h.start()
 			h.claim(newClaim(dispatchA))
 			h.stopped(machineID(1))
-		}, false},
+		}},
 		{"stray", dispatchC, "i-s", func(h *harness) {
 			h.apiary.setDispatched(dispatchC, loop.ErrGone)
 			h.start()
@@ -721,7 +779,7 @@ func TestAFailedUploadIsTriedAgain(t *testing.T) {
 			h.tick()
 			h.machines.takeCalls()
 			h.stopped("i-s")
-		}, true},
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness(t)
@@ -730,8 +788,8 @@ func TestAFailedUploadIsTriedAgain(t *testing.T) {
 			entries := h.entries()
 			for i := 1; i < loop.LogUploads; i++ {
 				calls := h.machines.takeCalls()
-				if c.kept && len(calls) != 0 || !c.kept && (len(calls) == 0 || calls[len(calls)-1] != "log "+c.machineID || slices.Contains(calls, "delete "+c.machineID)) {
-					t.Errorf("upload %d: the adapter's calls are %v, want a read and no delete, or no call when the log was kept", i, calls)
+				if len(calls) == 0 || calls[len(calls)-1] != "log "+c.machineID || slices.Contains(calls, "delete "+c.machineID) {
+					t.Errorf("upload %d: the adapter's calls are %v, want a read and no delete", i, calls)
 				}
 				for _, call := range h.apiary.takeCalls() {
 					if strings.HasPrefix(call, "machine-end ") || i > 1 && strings.HasPrefix(call, "dispatched ") {
@@ -741,11 +799,7 @@ func TestAFailedUploadIsTriedAgain(t *testing.T) {
 				equal(t, "the journal", h.entries(), entries)
 				h.tick()
 			}
-			want := []string{"log " + c.machineID, "delete " + c.machineID}
-			if c.kept {
-				want = want[1:]
-			}
-			equal(t, "the adapter's calls", h.machines.takeCalls(), want)
+			equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log " + c.machineID, "delete " + c.machineID})
 			equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + c.dispatchID + " false", "machine-end " + c.dispatchID + " gone"})
 			equal(t, "the machine logs", h.apiary.takeUploads(), slices.Repeat([]upload{{c.dispatchID, "boot\n", false}}, loop.LogUploads))
 			equal(t, "the journal", h.entries(), nil)
@@ -940,7 +994,7 @@ func TestAMakeFailureWithAMachineThatExistsKeepsTheEntry(t *testing.T) {
 	h.apiary.setDispatched(dispatchA, loop.ErrGone)
 	h.tick()
 	h.stopped("i-late")
-	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-late", "delete i-late"})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-late", "log i-late", "delete i-late"})
 	equal(t, "the journal", h.entries(), nil)
 	if err := h.stop(); err != nil {
 		t.Error(err)
@@ -1176,7 +1230,7 @@ func TestAStrayOfALiveDispatchIsTakenBack(t *testing.T) {
 	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s"})
 	h.stopped("i-s")
 	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone"})
-	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"delete i-s"})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
 	equal(t, "the journal", h.entries(), nil)
 	for range 3 {
 		h.tick()
@@ -1193,8 +1247,8 @@ func TestAStrayOfALiveDispatchIsTakenBack(t *testing.T) {
 
 // TestAStrayOfAnEndedDispatchStaysUntilItStops keeps a running listed machine with no
 // journal entry when dispatched for its dispatch id returns 410 gone, and reads its
-// log. At the watch where it is stopped, the log read while it ran is uploaded with no
-// read of the stopped machine, and the machine is cleaned up and gone sent.
+// log. At the watch where it is stopped, the log read while it ran is uploaded, and the
+// machine is cleaned up and gone sent.
 func TestAStrayOfAnEndedDispatchStaysUntilItStops(t *testing.T) {
 	h := newHarness(t)
 	h.apiary.setDispatched(dispatchC, fmt.Errorf("Qory Apiary returned 410 gone: %w", loop.ErrGone))
@@ -1210,7 +1264,7 @@ func TestAStrayOfAnEndedDispatchStaysUntilItStops(t *testing.T) {
 	}
 	h.stopped("i-s")
 	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{"machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone"})
-	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"delete i-s"})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
 	equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{dispatchC, "boot\n", false}})
 	equal(t, "the journal", h.entries(), nil)
 	if err := h.stop(); err != nil {
@@ -1237,7 +1291,7 @@ func TestAStrayOfAnEndedDispatchIsCleanedUpAfterTheStopWait(t *testing.T) {
 	}
 	h.tick()
 	equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s"), "machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone"})
-	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "log i-s", "delete i-s"})
 	equal(t, "the machine logs", h.apiary.takeUploads(), []upload{{dispatchC, "boot\n", false}})
 	equal(t, "the journal", h.entries(), nil)
 	if err := h.stop(); err != nil {
@@ -1261,7 +1315,7 @@ func TestAStrayOfAnEndedDispatchIsCleanedUp(t *testing.T) {
 			h.machines.takeCalls()
 			h.tick()
 			equal(t, "Qory Apiary's calls", h.apiary.takeCalls(), []string{strayDispatched(dispatchC, "i-s"), "machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone"})
-			equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "delete i-s"})
+			equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-s", "log i-s", "delete i-s"})
 			equal(t, "the journal", h.entries(), nil)
 			if n := len(h.find("took back the machine for its dispatch")); n != 0 {
 				t.Errorf("the log has %d lines for a machine taken back", n)
@@ -1325,7 +1379,7 @@ func TestAStrayPastTheLongestLifetimeIsCleanedUp(t *testing.T) {
 		strayDispatched(dispatchC, "i-old"), "machine-log " + dispatchC + " false", "machine-end " + dispatchC + " gone",
 		strayDispatched(dispatchD, "i-edge"),
 	})
-	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-old", "delete i-old", "log i-edge"})
+	equal(t, "the adapter's calls", h.machines.takeCalls(), []string{"log i-old", "log i-old", "delete i-old", "log i-edge"})
 	equal(t, "the journal", h.entries(), nil)
 	lines := h.find("sending dispatched failed, and the machine ran longer than the longest lifetime and 15 minutes")
 	if len(lines) != 1 || lines[0]["machine_id"] != "i-old" || lines[0]["level"] != "WARN" {

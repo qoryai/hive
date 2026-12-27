@@ -299,6 +299,7 @@ func (a *fakeApiary) claimCount() int {
 type logAnswer struct {
 	text      string
 	truncated bool
+	final     bool
 	err       error
 }
 
@@ -392,7 +393,7 @@ func (m *fakeMachines) Log(_ context.Context, id string) (contracts.MachinesLogA
 	if len(m.logAnswers) > 0 {
 		a := m.logAnswers[0]
 		m.logAnswers = m.logAnswers[1:]
-		return contracts.MachinesLogAnswer{Log: a.text, Truncated: a.truncated}, a.err
+		return contracts.MachinesLogAnswer{Log: a.text, Truncated: a.truncated, Final: a.final}, a.err
 	}
 	return contracts.MachinesLogAnswer{Log: m.logText}, nil
 }

@@ -53,7 +53,6 @@ type Handler struct {
 	getenv func(string) string
 	// account is the folder with the token and the certificate authority of Hive's pod.
 	account string
-	now     func() time.Time
 	// The times of the constants makeTime, requestTime, roomTime and pollTime.
 	work, request, room, poll time.Duration
 }
@@ -66,7 +65,6 @@ func New(stderr io.Writer) *Handler {
 		log:     slog.New(slog.NewTextHandler(stderr, nil)),
 		getenv:  os.Getenv,
 		account: accountFolder,
-		now:     time.Now,
 		work:    makeTime, request: requestTime, room: roomTime, poll: pollTime,
 	}
 }
@@ -250,7 +248,7 @@ func (h *Handler) List(ctx context.Context, path string, req contracts.MachinesL
 			h.log.Warn("Remove the label "+poolLabel+" from the pod: list leaves out a pod whose name does not fit a dispatch id in the label "+dispatchLabel, "pod", p.Metadata.Name)
 			continue
 		}
-		a.Machines = append(a.Machines, contracts.Machine{ID: p.Metadata.Name, DispatchID: id, State: p.state(h.now()), Started: contracts.FormatTime(p.Metadata.Created)})
+		a.Machines = append(a.Machines, contracts.Machine{ID: p.Metadata.Name, DispatchID: id, State: p.state(), Started: contracts.FormatTime(p.Metadata.Created)})
 	}
 	return a, nil
 }
@@ -260,6 +258,7 @@ func (h *Handler) List(ctx context.Context, path string, req contracts.MachinesL
 // run starts. When Kubernetes ended the pod or cannot start it, the last line is the
 // cause; it is the whole log when Kubernetes has no log of the pod any more. That is so for
 // each evicted pod, whose containers Kubernetes removes, so Log does not ask for its log.
+// The answer is final when the pod was finished before the read of its log.
 func (h *Handler) Log(ctx context.Context, path string, req contracts.MachinesLog) (contracts.MachinesLogAnswer, error) {
 	none := contracts.MachinesLogAnswer{}
 	ctx, cancel := context.WithTimeout(ctx, commandTime)
@@ -296,12 +295,18 @@ func (h *Handler) Log(ctx context.Context, path string, req contracts.MachinesLo
 		}
 		text += c.clean(cause) + "\n"
 	}
-	return adapterio.LogAnswer(text, cut), nil
+	// LogAnswer keeps the answer within its bound with final false, which is longer than true.
+	a := adapterio.LogAnswer(text, cut)
+	a.Final = p.finished()
+	return a, nil
 }
 
 // Delete deletes the pod with its grace period and does not wait for its end. Kubernetes
 // then removes the pod's Secret. A pod that does not exist, and an id that is not the name
-// of a run pod, return gone.
+// of a run pod, return gone. Kubernetes removes a finished pod at once, so Delete reads the
+// pod after the delete, and returns gone when it does not exist any more. A pod of that
+// name with another uid is the machine of the same id, so it returns deleting, and the
+// provisioner's next delete is for that pod.
 func (h *Handler) Delete(ctx context.Context, path string, req contracts.MachinesDelete) (contracts.MachinesDeleteAnswer, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTime)
 	defer cancel()
@@ -318,6 +323,10 @@ func (h *Handler) Delete(ctx context.Context, path string, req contracts.Machine
 		return gone, nil
 	case err != nil:
 		return contracts.MachinesDeleteAnswer{}, err
+	}
+	// After any other failure, the provisioner's next delete finds out whether the pod is gone.
+	if _, err := c.getPod(ctx, req.ID); failedWith(err, reasonNotFound) {
+		return gone, nil
 	}
 	return contracts.MachinesDeleteAnswer{State: contracts.MachineDeleting}, nil
 }
