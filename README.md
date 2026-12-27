@@ -651,7 +651,8 @@ start it, the last line is the cause. An image that cannot be pulled shows there
 18 minutes later.
 
 Hive lists the pods every 60 seconds. When a pod is finished, Hive uploads its log and
-deletes it, which frees the place for the next run. Kubernetes then removes the pod's Secret.
+deletes the pod, which frees the place for the next run. Kubernetes then removes the pod's
+Secret.
 When a node is lost, its pods stay until the node returns or you remove it from the cluster,
 and they count against the Machine limit.
 
