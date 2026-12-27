@@ -21,4 +21,4 @@ if [ -z "$section" ]; then
 	echo "Add a section [$version] to CHANGELOG.md before you tag v$version: it has none, or an empty one" >&2
 	exit 1
 fi
-printf '%s\n' "$section" | sed '/./,$!d'
+printf '%s\n' "$section"
