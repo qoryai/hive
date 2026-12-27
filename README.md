@@ -693,10 +693,15 @@ The image runs `qory-provisioner serve` as uid 65532 and gid 65532, with the vol
 `/usr/local/bin/qory-machines-kubernetes`, and sets `AWS_EC2_METADATA_V1_DISABLED=true`,
 so that the AWS SDK reads the instance metadata only with an IMDSv2 token.
 
-`.github/workflows/prerelease.yml` builds the image for linux/amd64 and linux/arm64
+A release publishes the image to `ghcr.io/qoryai/hive`: for the git tag `vX.Y.Z`,
+`.github/workflows/release.yml` builds it for linux/amd64 and linux/arm64, tags it
+`X.Y.Z`, `X.Y` and `latest`, and publishes the GitHub release with the version's section
+of `CHANGELOG.md`. A git tag without that section publishes nothing.
+
+`.github/workflows/prerelease.yml` builds a pre-release image for the same platforms
 when you push to the branch `prerelease`, or when you run the workflow from the
 **Actions** tab once the workflow file is on the default branch. It publishes the
-image to `ghcr.io/qoryai/hive` by digest, tags it `sha-` and the commit's first 7
+image to the same package by digest, tags it `sha-` and the commit's first 7
 characters, and writes the digest in the run's summary.
 
 ## The machine image

@@ -7,6 +7,8 @@ The changes to Hive that no release contains yet, in the shape of
 
 ### Added
 
+- A release publishes the image to `ghcr.io/qoryai/hive`, tagged `X.Y.Z`, `X.Y` and
+  `latest`, for linux/amd64 and linux/arm64, and a GitHub release.
 - The Kubernetes adapter, `qory-machines-kubernetes`, makes one pod for each run, with a
   Secret for its start data. It works in the cluster that Hive runs in, or in another one
   with a kubeconfig. Each pod tests that its network reaches the gateway and nothing else,
