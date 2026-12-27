@@ -202,10 +202,9 @@ type pod struct {
 		Reason     string `json:"reason"`
 		Message    string `json:"message"`
 		Conditions []struct {
-			Type    string    `json:"type"`
-			Status  string    `json:"status"`
-			Message string    `json:"message"`
-			Changed time.Time `json:"lastTransitionTime"`
+			Type    string `json:"type"`
+			Status  string `json:"status"`
+			Message string `json:"message"`
 		} `json:"conditions"`
 		InitContainers []containerStatus `json:"initContainerStatuses"`
 		Containers     []containerStatus `json:"containerStatuses"`
@@ -222,10 +221,9 @@ type containerStatus struct {
 		} `json:"waiting"`
 		Running    *struct{} `json:"running"`
 		Terminated *struct {
-			ExitCode int       `json:"exitCode"`
-			Reason   string    `json:"reason"`
-			Message  string    `json:"message"`
-			Finished time.Time `json:"finishedAt"`
+			ExitCode int    `json:"exitCode"`
+			Reason   string `json:"reason"`
+			Message  string `json:"message"`
 		} `json:"terminated"`
 	} `json:"state"`
 }
@@ -245,42 +243,19 @@ func (p pod) scheduled() (bool, string) {
 	return false, ""
 }
 
-// logGrace is the time after the end of a pod's last container during which list returns
-// the pod as running.
-const logGrace = 90 * time.Second
-
-// ended is the time at which the pod's last container ended, or the zero time. The run's
-// container of an evicted pod can have no time of its end, so ended also reads the
-// condition Ready, which turns False when the pod ends. When the run never started, that
-// condition is older than the end of the network test.
-func (p pod) ended() time.Time {
-	var end time.Time
-	for _, c := range p.containers() {
-		if t := c.State.Terminated; t != nil && t.Finished.After(end) {
-			end = t.Finished
-		}
-	}
-	for _, c := range p.Status.Conditions {
-		if c.Type == "Ready" && c.Changed.After(end) {
-			end = c.Changed
-		}
-	}
-	return end
+// finished is whether the pod is finished: Kubernetes sets these phases once every container
+// has terminated, and then starts none again, so the pod's log is complete.
+func (p pod) finished() bool {
+	return p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed"
 }
 
-// state is the pod's state in a list answer at the time now. A finished pod counts as
-// running until its log was read, 90 seconds: the provisioner reads a running machine's
-// log at each watch, a little over 60 seconds apart, and of a stopped machine it uploads
-// the copy that it has.
-func (p pod) state(now time.Time) string {
+// state is the pod's state in a list answer.
+func (p pod) state() string {
 	switch {
 	case !p.Metadata.Deleted.IsZero():
 		return contracts.MachineDeleting
-	case p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed":
-		if end := p.ended(); end.IsZero() || now.Sub(end) >= logGrace {
-			return contracts.MachineStopped
-		}
-		return contracts.MachineRunning
+	case p.finished():
+		return contracts.MachineStopped
 	case p.Status.Phase == "Running" || p.Status.Phase == "Unknown":
 		return contracts.MachineRunning
 	}
@@ -306,7 +281,7 @@ func (p pod) logContainer() string {
 		}
 	}
 	// A pod that ended can have no status of its containers.
-	if p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed" {
+	if p.finished() {
 		return runContainer
 	}
 	return ""

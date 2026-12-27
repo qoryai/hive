@@ -10,7 +10,8 @@ The changes to Hive that no release contains yet, in the shape of
 - The Kubernetes adapter, `qory-machines-kubernetes`, makes one pod for each run, with a
   Secret for its start data. It works in the cluster that Hive runs in, or in another one
   with a kubeconfig. Each pod tests that its network reaches the gateway and nothing else,
-  and starts no run otherwise. The image contains the adapter at
+  and starts no run otherwise. The next watch after the end of a run deletes the pod and
+  frees its place in the pool. The image contains the adapter at
   `/usr/local/bin/qory-machines-kubernetes`. The README section "The Kubernetes adapter"
   lists its settings, the rights of Hive and what the network must block.
 - The swap unit, `qory-machine-swap.service`, turns on a 4 GiB swap file at boot on each
@@ -311,9 +312,10 @@ The changes to Hive that no release contains yet, in the shape of
 ### Fixed
 
 - The provisioner reads the machine log while the machine runs, and uploads the last
-  read with text, so the log contains the end of the run. It reads a stopped machine,
-  whose log EC2 may return only from the boot, only when no such read exists. The EC2
-  adapter lists a stopping instance as stopped.
+  read with text, so the log contains the end of the run. It uploads the log that it
+  reads after the machine stopped only when the adapter marks that log `final`, or when
+  no such read exists, because EC2 may return a stopped machine's log only from the boot.
+  The EC2 adapter lists a stopping instance as stopped.
 - The start unit waits 90 seconds after `qory run` exits before it powers the machine
   off. After a dispatch ends, the provisioner waits until the machine stops, at most 3
   minutes, before it uploads the machine log and deletes the machine, so the log shows

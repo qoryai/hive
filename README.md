@@ -650,10 +650,11 @@ The machine log is the log of the run's container. When Kubernetes ends a pod or
 start it, the last line is the cause. An image that cannot be pulled shows there too, up to
 18 minutes later.
 
-`list` returns a finished pod as `running` for 90 seconds, so that Hive reads the end of the
-log. Then Hive deletes the pod, and Kubernetes removes its Secret. When a node is lost, its
-pods stay until the node returns or you remove it from the cluster, and they count against
-the Machine limit.
+Hive lists the pods every 60 seconds. When a pod is finished, Hive uploads its log and
+deletes the pod, which frees the place for the next run. Kubernetes then removes the pod's
+Secret.
+When a node is lost, its pods stay until the node returns or you remove it from the cluster,
+and they count against the Machine limit.
 
 ## Build
 
@@ -838,8 +839,8 @@ off. The provisioner reads the console every 60 seconds while the machine runs. 
 the dispatch has ended, the provisioner waits until the machine is stopping or
 stopped, at most 3 minutes, and then uploads the last console output with text that
 it read since the provisioner started, and deletes the machine. After a stop, EC2 can
-return only the console output from the boot, so the provisioner reads the console of
-a stopping or stopped machine only when it has no such read.
+return only the console output from the boot, so the provisioner uploads the output
+that it reads after the stop only when it has no earlier read with text.
 
 The machine image may contain the file `/etc/qory/run-code-lines`. It sets where
 the machine gets its images and the runtime from: the registry, reached through the
