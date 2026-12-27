@@ -15,7 +15,7 @@ import (
 // MaxUserData is the largest user data EC2 accepts, in bytes before base64.
 const MaxUserData = 16 * 1024
 
-// MaxRootGiB is the largest gp3 volume EC2 makes, in GiB.
+// MaxRootGiB is the largest root volume that the adapter makes, in GiB.
 const MaxRootGiB = 16384
 
 // maxClientToken is the longest client token EC2 accepts, in ASCII characters.
@@ -225,7 +225,7 @@ func validate(spec Spec, withToken bool) error {
 		}
 	}
 	if spec.RootSizeGiB < 1 || spec.RootSizeGiB > MaxRootGiB {
-		return defect(fmt.Sprintf("Fix the EC2 machine adapter: the root volume size is %d GiB, and a gp3 volume has 1 to %d GiB", spec.RootSizeGiB, MaxRootGiB))
+		return defect(fmt.Sprintf("Fix the EC2 machine adapter: the root volume size is %d GiB, and the adapter makes a root volume of 1 to %d GiB", spec.RootSizeGiB, MaxRootGiB))
 	}
 	if len(spec.UserData) > MaxUserData {
 		return defect(fmt.Sprintf("Report this defect in the provisioner: the start data has %d bytes, and EC2 accepts at most %d bytes of user data", len(spec.UserData), MaxUserData))

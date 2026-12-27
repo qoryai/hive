@@ -135,8 +135,8 @@ func checkRights(ctx context.Context, c *machine.Client, s Settings, ts []machin
 }
 
 // offer is the machine that the adapter offers for the instance type t and the image
-// img: t's vCPUs and memory, the largest gp3 root volume, img's architecture, and
-// virtualization when t is bare metal or has nested virtualization.
+// img: t's vCPUs and memory, the largest root volume that the adapter makes, img's
+// architecture, and virtualization when t is bare metal or has nested virtualization.
 func offer(t machine.InstanceType, img machine.Image) contracts.MachineSpec {
 	return contracts.MachineSpec{
 		VCPUs:          t.VCPUs,
@@ -272,9 +272,9 @@ const maxTries = 8
 // fails for lack of capacity, it returns the last failure. When no type fits, make
 // fails with the kind defect. When a root volume setting is above what [rootVolume]
 // allows for the root volume, make fails with the kind defect before any RunInstances. When
-// the spec's disk is larger than the largest gp3 volume, [machine.MaxRootGiB], make
-// fails with the kind defect before any EC2 call: an offer of check has at most that
-// disk, so such a spec is a defect of the provisioner.
+// the spec's disk is larger than [machine.MaxRootGiB], the largest root volume that the
+// adapter makes, make fails with the kind defect before any EC2 call: an offer of check
+// has at most that disk, so such a spec is a defect of the provisioner.
 //
 // When EC2 refuses a try with the volume initialization rate, as
 // [machine.RetryWithoutInitRate] allows, make sends that try once more without the rate
@@ -296,7 +296,7 @@ func (h *Handler) Make(ctx context.Context, path string, req contracts.MachinesM
 	}
 	want := req.MachineSpec
 	if want.DiskGiB > machine.MaxRootGiB {
-		return contracts.MachinesMakeAnswer{}, defect(fmt.Sprintf("Report this defect in the provisioner: the machine spec has disk_gib %d GiB, and a gp3 volume has at most %d GiB", want.DiskGiB, machine.MaxRootGiB))
+		return contracts.MachinesMakeAnswer{}, defect(fmt.Sprintf("Report this defect in the provisioner: the machine spec has disk_gib %d GiB, and the adapter makes a root volume of at most %d GiB", want.DiskGiB, machine.MaxRootGiB))
 	}
 	c, err := h.client(ctx)
 	if err != nil {

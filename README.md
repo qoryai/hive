@@ -277,12 +277,12 @@ The answer of `check` contains the offers that no other offer covers. One offer 
 another when it has at least its vCPUs and memory, the same architecture, and
 virtualization when the other has it. Qory Apiary uses offers only to test whether
 any offer fits a run's machine type, so a covered offer adds no machine type. Each
-offer has a disk of 16384 GiB, the largest gp3 volume, because `make` sizes the root
-volume to the machine spec. vCPUs above 1024 and memory above 8388608 MiB are cut to
-those values, the most that an offer may have. `check` fails with the kind `defect`
-when the zone offers no type for the image's architecture. It sends at most two
-`ec2:RunInstances` dry runs: one for the first type that `make` would start, and one
-with `CpuOptions` for the first type that needs them for nested virtualization.
+offer has a disk of 16384 GiB, the largest root volume that the adapter makes, because
+`make` sizes the root volume to the machine spec. vCPUs above 1024 and memory above
+8388608 MiB are cut to those values, the most that an offer may have. `check` fails with
+the kind `defect` when the zone offers no type for the image's architecture. It sends at
+most two `ec2:RunInstances` dry runs: one for the first type that `make` would start,
+and one with `CpuOptions` for the first type that needs them for nested virtualization.
 
 `make` starts the first type that fits the machine spec: the type with the fewest
 vCPUs, then the least memory, then the lowest on-demand Linux price in the region,
@@ -290,18 +290,18 @@ then the first by name. A type with no price comes after the types of its size t
 have one. A type fits when it has at least the spec's vCPUs and memory, runs the
 spec's architecture, and, when the spec sets `virtualization`, is a bare metal type or
 has nested virtualization. When the spec's `disk_gib` is larger than 16384, the
-largest gp3 volume, `make` fails with the kind `defect` before any EC2 call. For
-virtualization on a type that is not bare metal, `make` turns on nested virtualization
-with `CpuOptions`. The root volume is gp3 and encrypted, is deleted with the machine,
-and its size is the larger of the spec's `disk_gib` and the size of the root volume of
-`image_id`. When EC2 has no capacity for a type in the subnet's zone
-(`InsufficientInstanceCapacity`), `make` tries the next type that fits, at most 8
-types, and then returns the last error. When no type fits, `make` fails with the kind
-`defect`. A dispatch id gets one machine: each start sends a client token made of the
-dispatch id and the type, and before the first start, `make` looks for a machine with
-the dispatch id in its `qory:dispatch_id` tag. EC2 lists a new machine after a short
-delay, so a second `make` with the same dispatch id right after the first can start a
-second machine of another type.
+largest root volume that the adapter makes, `make` fails with the kind `defect` before
+any EC2 call. For virtualization on a type that is not bare metal, `make` turns on
+nested virtualization with `CpuOptions`. The root volume is gp3 and encrypted, is
+deleted with the machine, and its size is the larger of the spec's `disk_gib` and the
+size of the root volume of `image_id`. When EC2 has no capacity for a type in the
+subnet's zone (`InsufficientInstanceCapacity`), `make` tries the next type that fits, at
+most 8 types, and then returns the last error. When no type fits, `make` fails with the
+kind `defect`. A dispatch id gets one machine: each start sends a client token made of
+the dispatch id and the type, and before the first start, `make` looks for a machine
+with the dispatch id in its `qory:dispatch_id` tag. EC2 lists a new machine after a
+short delay, so a second `make` with the same dispatch id right after the first can
+start a second machine of another type.
 
 ### Prices
 

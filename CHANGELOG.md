@@ -237,7 +237,7 @@ The changes to Hive that no release contains yet, in the shape of
   Apiary accepts `gone`, the entry stays in the phase `ended`.
 - The README describes Hive as vendor-agnostic: Hive reaches each hosting vendor through
   that vendor's machine adapter, by `contracts/machines/v1` of qoryai/integrations, and
-  the AWS EC2 adapter is the one machine adapter in this repository. It adds the
+  this repository contains the adapters for AWS EC2 and for Kubernetes. It adds the
   settings of the provisioner, how the provisioner runs the machine adapter, and the
   region and credentials of the AWS EC2 adapter. It moves the settings and the instance
   role policy of the AWS EC2 adapter into one section about that adapter. Before, the
@@ -304,10 +304,10 @@ The changes to Hive that no release contains yet, in the shape of
   settings file: "max_machines".`
 - `aws-ec2.json` has no `max_root_gib`. The disk of each machine comes only from the
   run's machine spec in Qory Apiary, and each offer of `check` has a disk of 16384
-  GiB, the largest gp3 volume. A file that has `max_root_gib` fails with the error
-  `Remove every member other than subnet_id, security_group_id, image_id, tags,
-  root_volume_initialization_rate, root_volume_throughput and root_volume_iops from
-  aws-ec2.json.`
+  GiB, the largest root volume that the adapter makes. A file that has `max_root_gib`
+  fails with the error `Remove every member other than subnet_id, security_group_id,
+  image_id, tags, root_volume_initialization_rate, root_volume_throughput and
+  root_volume_iops from aws-ec2.json.`
 
 ### Fixed
 
