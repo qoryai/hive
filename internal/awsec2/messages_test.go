@@ -121,11 +121,12 @@ func TestMessagesFit(t *testing.T) {
 	_, err = rootVolume(Settings{RootThroughput: 1500}, 11)
 	wantFits(t, err.Error())
 
-	// The defect of a disk above the largest gp3 volume, with the largest value.
+	// The defect of a disk above the largest root volume that the adapter makes, with
+	// the largest value.
 	spec.DiskGiB = 65536
 	_, err = region(world()).Make(context.Background(), writeSettings(t, validSettings), contracts.MachinesMake{Version: 1, DispatchID: testDispatchID, Pool: testPool, MachineSpec: spec}, []byte("x"))
 	if err == nil || !strings.HasPrefix(err.Error(), "Report this defect") {
-		t.Fatalf("make with a disk larger than a gp3 volume: error %v", err)
+		t.Fatalf("make with a disk above the largest root volume: error %v", err)
 	}
 	wantFits(t, err.Error())
 }

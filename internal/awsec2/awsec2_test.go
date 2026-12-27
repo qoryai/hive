@@ -847,14 +847,15 @@ func TestRootVolumeSize(t *testing.T) {
 	}
 }
 
-// TestMakeDiskAboveGP3 pins that make fails with the kind defect, before any EC2 call,
-// for a spec whose disk is larger than the largest gp3 volume, 16384 GiB.
-func TestMakeDiskAboveGP3(t *testing.T) {
+// TestMakeDiskAboveLargest pins that make fails with the kind defect, before any EC2 call,
+// for a spec whose disk is larger than 16384 GiB, the largest root volume that the
+// adapter makes.
+func TestMakeDiskAboveLargest(t *testing.T) {
 	for _, disk := range []int{16385, 65536} {
 		f := world()
 		h, _, built := testHandler(f)
 		status, out := serve(t, h, "make", writeSettings(t, validSettings), makeRequest(1, 1024, disk, false, testData))
-		wantFailure(t, status, out, contracts.FailureDefect, fmt.Sprintf("Report this defect in the provisioner: the machine spec has disk_gib %d GiB, and a gp3 volume has at most 16384 GiB", disk))
+		wantFailure(t, status, out, contracts.FailureDefect, fmt.Sprintf("Report this defect in the provisioner: the machine spec has disk_gib %d GiB, and the adapter makes a root volume of at most 16384 GiB", disk))
 		if *built != 0 || f.calls() != 0 {
 			t.Errorf("disk %d: %d clients built and %d EC2 calls, want none", disk, *built, f.calls())
 		}
