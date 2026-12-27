@@ -11,7 +11,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/pricing v1.50.0
 	github.com/aws/smithy-go v1.28.5
 	github.com/qoryai/forager v0.7.1-0.20261217000457-fabff7a2c65c
-	github.com/qoryai/integrations v0.3.1-0.20261218111457-791052db002a
+	github.com/qoryai/integrations v0.3.1-0.20261227025904-63528ea7d421
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	gopkg.in/yaml.v3 v3.0.1
 )
