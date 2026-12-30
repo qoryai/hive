@@ -342,8 +342,9 @@ The changes to Hive that no release contains yet, in the shape of
     names.
   - GO-2026-7052: excessive CPU use when `ReverseProxy` in `net/http/httputil` forwards
     many trailers.
-- Build with `golang.org/x/text` v0.39.0, which fixes GO-2026-5970: an infinite loop on
-  invalid UTF-8 in `unicode/norm`, a package that Hive does not import.
+- Build with `golang.org/x/text` v0.45.0, up from v0.14.0. It fixes GO-2026-5970, an
+  infinite loop in `unicode/norm`, and GO-2026-6629, a panic in `secure/precis`;
+  Hive imports neither package.
 - `qory-machine.service` sets `SuccessAction=poweroff` and `FailureAction=poweroff` in
   `[Unit]`. In `[Service]`, systemd ignores both, so a machine whose start script was
   killed before its exit handler ran did not power off when the script ended.
