@@ -749,6 +749,8 @@ provisioner image.
    [qory's docs](https://github.com/qoryai/qory/blob/main/docs/run.md#the-machine-image),
    and write `sysbox-runc` for `<runtime>`, your images for each `ref`, your pool's
    registry for `registry.example`, and the uid and gid of `qory` for `user`.
+   The image needs [Sysbox](https://github.com/nestybox/sysbox), registered in Docker as
+   `sysbox-runc`.
 
 The start unit runs the engine hook as root, with one word each time:
 
