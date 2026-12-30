@@ -744,6 +744,11 @@ provisioner image.
    ```
    systemctl enable qory-machine.service qory-machine-swap.service qory-machine-data-aws-ec2.service
    ```
+6. Write `/home/qory/.config/qory/forager.yaml`, which `qory run` reads as the user
+   `qory`: copy the example in
+   [qory's docs](https://github.com/qoryai/qory/blob/main/docs/run.md#the-machine-image),
+   and write `sysbox-runc` for `<runtime>`, your images for each `ref`, your pool's
+   registry for `registry.example`, and the uid and gid of `qory` for `user`.
 
 The start unit runs the engine hook as root, with one word each time:
 

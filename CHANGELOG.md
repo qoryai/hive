@@ -27,8 +27,8 @@ The changes to Hive that no release contains yet, in the shape of
   run code in the run code file, so `qory run` reads them. Without the file, the run code
   file is the run code alone. The script fails on every file that `qory run` would refuse,
   with one line that starts with the fix and shows no line of the file, and powers the
-  machine off. The start data has no new member. Deploy: the deploy recipe bakes
-  `/etc/qory/run-code-lines` into the machine image.
+  machine off. The start data has no new member. Deploy: write
+  `/etc/qory/run-code-lines` when you build the machine image.
 - The provisioner sends the machine adapter's offers in every claim, and passes the
   claim's `machine_spec` unchanged to `make`. The offers come from the answer of
   `check`, and the provisioner claims nothing before a `check` that succeeds. The answer
