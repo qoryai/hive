@@ -661,7 +661,7 @@ and they count against the Machine limit.
 
 ## Build
 
-Use Go 1.27.4, the version in `go.mod` and `mise.toml`.
+Use Go 1.27.5, the version in `go.mod` and `mise.toml`.
 
 ```
 go build -o qory-provisioner ./cmd/qory-provisioner

@@ -328,8 +328,20 @@ The changes to Hive that no release contains yet, in the shape of
   upload the log again before the machine is deleted. Before, the provisioner deleted
   the machine after one failed upload, and the log was lost.
 - The EC2 adapter reads the console again without `Latest` when the latest output is empty.
-- Build with Go 1.27.4, which fixes GO-2026-6859 in the standard library: an HTTP/1
-  server crash in `net/http`, from a race on `MaxBytesReader` headers.
+- Build with Go 1.27.5, which fixes these vulnerabilities in the standard library:
+  - GO-2026-6859: an HTTP/1 server crash in `net/http`, from a race on `MaxBytesReader`
+    headers.
+  - GO-2026-7037: excessive allocations when `net/http`, `net/http/httputil` and
+    `mime/multipart` parse media types.
+  - GO-2026-7038: excessive memory use from unused errors when `encoding/json` decodes.
+  - GO-2026-7039: small field names that keep large `Content-Disposition` headers in
+    memory in `mime/multipart`.
+  - GO-2026-7049: an HTTP/2 connection to an HTTPS proxy that `net/http` pools under the
+    target's authority.
+  - GO-2026-7051: excessive CPU use when `net/http` processes internationalized domain
+    names.
+  - GO-2026-7052: excessive CPU use when `ReverseProxy` in `net/http/httputil` forwards
+    many trailers.
 - `qory-machine.service` sets `SuccessAction=poweroff` and `FailureAction=poweroff` in
   `[Unit]`. In `[Service]`, systemd ignores both, so a machine whose start script was
   killed before its exit handler ran did not power off when the script ended.
