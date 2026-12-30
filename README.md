@@ -162,8 +162,8 @@ the node pool's enrolment code (`qecp_…`). Pass the code in one of two ways:
 - `enrolment_code_file` in the settings file: the absolute path of the file that Qory
   Apiary writes for a node pool installed with it, such as
   `/run/qory-enrolment/provisioner/code`. The member is optional.
-- `QORY_ENROLMENT_CODE` in the environment: a code from the node pool's **Access key**
-  tab in Qory Apiary.
+- `QORY_ENROLMENT_CODE` in the environment: the last word, `qecp_…`, of the command that
+  you get with **Get the command** on the node pool's **Access key** tab in Qory Apiary.
 
 Set only one of the two. With both set, `serve` exits with status 1, and the error
 starts with "Remove QORY_ENROLMENT_CODE from the environment or enrolment_code_file
@@ -563,9 +563,12 @@ The cluster must support
 - `largest_machine`: the largest machine that a run can get, with `vcpus` from 1 to 1024,
   `memory_mib` from 512 to 8388608 and `disk_gib` from 1 to 65536. Required. Set it to what
   one node has free.
-- `run_files`: the absolute path of the folder with the files that each run gets, such as
-  `forager.yaml`. The machine image lists them at the start of its start script. A file
-  cannot be called `start-data`. The files have at most 1008 KiB together. Required.
+- `run_files`: the absolute path of the folder with the files that each run gets. Required.
+  Put a `forager.yaml` in it, or no run starts. Copy the example in
+  [The machine image](https://github.com/qoryai/qory/blob/main/docs/run.md#the-machine-image),
+  and write `runc` for `<runtime>` and your pool's registry for `registry.example`. The same
+  section lists the optional files. A file cannot be called `start-data`. The files have at
+  most 1008 KiB together.
 - `kubeconfig`: the absolute path of a kubeconfig. Leave it out when Hive runs in the
   cluster of the run pods.
 
@@ -741,6 +744,13 @@ provisioner image.
    ```
    systemctl enable qory-machine.service qory-machine-swap.service qory-machine-data-aws-ec2.service
    ```
+6. Write `/home/qory/.config/qory/forager.yaml`, which `qory run` reads as the user
+   `qory`: copy the example in
+   [qory's docs](https://github.com/qoryai/qory/blob/main/docs/run.md#the-machine-image),
+   and write `sysbox-runc` for `<runtime>`, your images for each `ref`, your pool's
+   registry for `registry.example`, and the uid and gid of `qory` for `user`.
+   The image needs [Sysbox](https://github.com/nestybox/sysbox), registered in Docker as
+   `sysbox-runc`.
 
 The start unit runs the engine hook as root, with one word each time:
 
@@ -861,7 +871,7 @@ lines, each of a different kind and none blank:
 - `runtimes <folder>`: an absolute path with no `//`, `.`, `..` or trailing `/`, except
   the root `/`.
 
-The deploy recipe bakes the file into the image. Without the file, the run code file
+Write the file when you build the machine image. Without the file, the run code file
 contains the run code alone. The start unit fails on every file that `qory run`
 would refuse, and on a few more: a symbolic link, a file that is not regular or that
 another user owns, a file that root cannot read, an empty file, a blank line, a
