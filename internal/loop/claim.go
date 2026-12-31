@@ -62,8 +62,9 @@ func kindOf(err error) string {
 // again as soon as it has handled one, whatever the number of machines in the journal.
 // The pool's Machine limit in Qory Apiary is the only limit on how many machines exist
 // at once. A claim with no work returns once Qory Apiary has kept it open up to the
-// claim's wait, 25 seconds, so the next claim follows without a pause. It returns an
-// error only when the journal cannot be written before or after a make.
+// claim's wait, 25 seconds, so the next claim follows without a pause. A claim that is
+// open when ctx ends finishes, and its dispatch is released. It returns an error only
+// when the journal cannot be written before or after a make.
 func (l *loop) claim(ctx context.Context) error {
 	defer l.Log.Info("stopped claiming")
 	for {

@@ -62,6 +62,9 @@ type Claimed struct {
 // [ErrAnswerUnusable]. A refusal is a [*Refusal]: [ErrForbidden], [ErrNoGateway],
 // [ErrNotFound] or [ErrRateLimited].
 //
+// When ctx ends while a try is open, Claim waits for its answer, up to [ClaimTimeout],
+// and returns the work of a 200. It sends no other try.
+//
 // The answer's bytes are cleared once read, and the run code is unquoted from them
 // straight into its [Hidden]: the schema checks a copy in which a stand-in takes the
 // run code's place, so no string ever contains the run code.

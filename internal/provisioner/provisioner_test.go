@@ -1350,7 +1350,8 @@ func TestNoRedirectAndNoCookie(t *testing.T) {
 
 // TestAClaimIsHeldAndCancelled claims with nothing queued: the fake holds the claim,
 // then sends the signed 204, no work; work offered while it is held is claimed at
-// once; a cancelled context ends a held claim with its error and nothing logged.
+// once, also after the context is cancelled. A cancelled claim whose try fails ends with
+// the context's error, no other try and nothing logged.
 func TestAClaimIsHeldAndCancelled(t *testing.T) {
 	srv, c, _, log := setup(t)
 	srv.Hold = 50 * time.Millisecond
@@ -1369,10 +1370,20 @@ func TestAClaimIsHeldAndCancelled(t *testing.T) {
 	go func() {
 		time.Sleep(50 * time.Millisecond)
 		cancel()
+		srv.Offer(provisionertest.Work{})
 	}()
-	start := time.Now()
-	if _, _, err := c.Claim(ctx, provisioner.MaxWaitSeconds, nil); !errors.Is(err, context.Canceled) || time.Since(start) > 5*time.Second {
-		t.Errorf("a cancelled claim: %v after %s", err, time.Since(start))
+	if _, ok, err := c.Claim(ctx, provisioner.MaxWaitSeconds, nil); err != nil || !ok {
+		t.Errorf("work offered after the cancel: %v %v", ok, err)
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	calls := len(srv.Calls())
+	srv.Script(provisionertest.RouteClaim, provisionertest.Reply{Status: 503, Code: "unavailable", Hold: 500 * time.Millisecond})
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+	if _, _, err := c.Claim(ctx, provisioner.MaxWaitSeconds, nil); !errors.Is(err, context.Canceled) || len(srv.Calls()) != calls+1 {
+		t.Errorf("a cancelled claim whose try fails: %v after %d tries, want 1", err, len(srv.Calls())-calls)
 	}
 	if log.Len() != 0 {
 		t.Errorf("logged:\n%s", log)

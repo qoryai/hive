@@ -131,10 +131,11 @@ node pool, stop the old provisioner before you start the new one. A new provisio
 with a new state folder starts with an empty journal. It takes back each machine of
 the old one whose dispatch still runs, and deletes the others.
 
-serve runs until SIGTERM or SIGINT. It then stops claiming, leaves every machine as it
-is, and exits with status 0. A second SIGTERM or SIGINT ends serve at once. serve exits
-with status 1 when a failure stops it, also one while it stops, and with status 2 on a
-usage error.`,
+serve runs until SIGTERM or SIGINT. It then sends no new claim and leaves every machine
+as it is. When a claim is open, serve waits for its answer, up to 40 seconds, and
+releases a dispatch that it brings. serve then exits with status 0. A second SIGTERM or
+SIGINT ends serve at once. serve exits with status 1 when a failure stops it, also one
+while it stops, and with status 2 on a usage error.`,
 	Example: `  QORY_ENROLMENT_CODE=qecp_… qory-provisioner serve
   qory-provisioner serve --settings /etc/qory-provisioner/settings.json --state-dir /var/lib/qory-provisioner`,
 }

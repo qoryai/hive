@@ -313,6 +313,10 @@ The changes to Hive that no release contains yet, in the shape of
 
 ### Fixed
 
+- When the provisioner stops while a claim is open, it waits for the answer and releases
+  the dispatch at once. Before, the run waited 10 minutes, until its lease ended. With an
+  open claim, the stop takes up to 70 seconds. The README section "Stop the provisioner"
+  states the time limit to set.
 - The provisioner reads the machine log while the machine runs, and uploads the last
   read with text, so the log contains the end of the run. It uploads the log that it
   reads after the machine stopped only when the adapter marks that log `final`, or when
