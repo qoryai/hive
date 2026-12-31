@@ -154,6 +154,18 @@ node pool, stop the old provisioner before you start the new one. A new provisio
 with a new state folder starts with an empty journal. It takes back each machine of
 the old one whose dispatch still runs, and deletes the others.
 
+## Stop the provisioner
+
+At SIGTERM or SIGINT, `serve` sends no new claim and leaves every machine as it is. When
+a claim is open, `serve` waits for its answer and releases a dispatch that it brings, so
+Qory Apiary can give the run to another claim at once. This takes up to 70 seconds: 40
+for the answer and 30 for the release.
+
+A `make` that runs at the signal finishes first, within 2 minutes. When it fails, `serve`
+releases its dispatch and uploads its error, which takes up to 1 minute more. Set the time
+limit for the stop, such as `terminationGracePeriodSeconds`, to 3 minutes. A second
+SIGTERM or SIGINT ends `serve` at once.
+
 ## Enrol the access key
 
 On the first start, while the state folder has no access key, `serve` enrols one with

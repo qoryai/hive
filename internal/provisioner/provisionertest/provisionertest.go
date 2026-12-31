@@ -34,7 +34,6 @@ package provisionertest
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -216,6 +215,7 @@ type Server struct {
 	scripts    map[Route][]Reply
 	calls      []Call
 	seen       map[string]bool
+	held       int
 }
 
 // New starts a fake with a new pool key and a new signing key, holding empty claims up
@@ -350,6 +350,13 @@ func (s *Server) Routes() []Route {
 		out = append(out, c.Route)
 	}
 	return out
+}
+
+// Held is the number of claims that the fake holds open now.
+func (s *Server) Held() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.held
 }
 
 // Dispatches are the dispatches the fake made, in the order of their claims.
@@ -561,7 +568,7 @@ func (s *Server) decide(r *http.Request, c *Call, route Route, id string, body [
 		}
 		return ans, rep, true
 	}
-	ans := s.model(r.Context(), route, id, body)
+	ans := s.model(route, id, body)
 	if rep.Edit != nil && ans.status == http.StatusOK {
 		var doc map[string]any
 		if json.Unmarshal(ans.body, &doc) == nil {
@@ -661,9 +668,9 @@ func hasFraction(doc any) bool {
 }
 
 // model is the model's answer to a request that passed every check.
-func (s *Server) model(ctx context.Context, route Route, id string, body []byte) answer {
+func (s *Server) model(route Route, id string, body []byte) answer {
 	if route == RouteClaim {
-		return s.claim(ctx, body)
+		return s.claim(body)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -713,8 +720,9 @@ func (s *Server) model(ctx context.Context, route Route, id string, body []byte)
 }
 
 // claim takes the first work waiting into a new dispatch, or holds the claim up to its
-// wait_seconds and [Server.Hold] for some, then sends a signed 204.
-func (s *Server) claim(ctx context.Context, body []byte) answer {
+// wait_seconds and [Server.Hold] for some, then sends a signed 204. As in Qory Apiary, the
+// hold goes on after the client closes the connection, and can take work.
+func (s *Server) claim(body []byte) answer {
 	var cl contracts.Claim
 	_ = json.Unmarshal(body, &cl)
 	hold := time.NewTimer(min(time.Duration(cl.WaitSeconds)*time.Second, s.Hold))
@@ -736,14 +744,20 @@ func (s *Server) claim(ctx context.Context, body []byte) answer {
 			return answer{status: http.StatusOK, body: b, header: http.Header{"Cache-Control": {"no-store"}}}
 		}
 		wake := s.wake
+		s.held++
 		s.mu.Unlock()
+		ended := false
 		select {
 		case <-wake:
 		case <-hold.C:
-			return answer{status: http.StatusNoContent}
-		case <-ctx.Done():
-			return answer{status: http.StatusNoContent}
+			ended = true
 		case <-s.closing:
+			ended = true
+		}
+		s.mu.Lock()
+		s.held--
+		s.mu.Unlock()
+		if ended {
 			return answer{status: http.StatusNoContent}
 		}
 	}

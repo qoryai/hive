@@ -277,6 +277,38 @@ func TestServeRuns(t *testing.T) {
 	}
 }
 
+// TestServeReleasesAClaimAtTheStop offers work after SIGTERM, while serve's claim is
+// open. serve releases the dispatch with the reason of a stop, makes no machine, sends no
+// new claim and exits with status 0.
+func TestServeReleasesAClaimAtTheStop(t *testing.T) {
+	f := newProvisionerFixture(t)
+	f.srv.Hold = 20 * time.Second
+	s := f.start()
+	waitFor(t, "the open claim", func() bool { return f.srv.Held() == 1 })
+	s.stop <- syscall.SIGTERM
+	waitFor(t, "the stop", func() bool { return s.resets.Load() == 1 })
+	f.srv.Offer(provisionertest.Work{RunCode: markerRunCode, Machine: "standard", MachineSpec: &fakeOffers[0]})
+	select {
+	case code := <-s.code:
+		if code != 0 {
+			t.Errorf("exit %d after SIGTERM, want 0", code)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("serve did not return within 30 s of SIGTERM")
+	}
+	f.checkNoLeak(t, s.stderr.String())
+	waitFor(t, "the dispatch", func() bool { return len(f.srv.Dispatches()) == 1 })
+	if d := f.srv.Dispatches()[0]; d.Release == nil || d.Release.Reason != loop.ReasonStopped {
+		t.Errorf("the dispatch is %s with the release %+v, want the reason %q", d.State, d.Release, loop.ReasonStopped)
+	}
+	if got, want := f.srv.Routes(), []provisionertest.Route{provisionertest.RouteClaim, provisionertest.RouteRelease}; !slices.Equal(got, want) {
+		t.Errorf("serve sent %q, want %q", got, want)
+	}
+	if got, want := f.commands(t), []string{"check", "list"}; !slices.Equal(got, want) {
+		t.Errorf("the adapter ran %q, want %q", got, want)
+	}
+}
+
 // TestServeStopsEarly checks that SIGTERM right after the start, whichever step runs,
 // stops serve with exit status 0.
 func TestServeStopsEarly(t *testing.T) {

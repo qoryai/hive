@@ -173,7 +173,8 @@ type Claim struct {
 type Apiary interface {
 	// Claim claims a request for one machine, with offers, the machines the adapter
 	// can make. It returns false and no error when no work could be claimed within the
-	// claim's wait.
+	// claim's wait. A claim that is open when ctx ends stays open until its answer, and
+	// can return work.
 	Claim(ctx context.Context, offers []contracts.MachineSpec) (Claim, bool, error)
 	// Dispatched sends dispatched for the dispatch, whose machine is machineID, of the
 	// vendor's type machineType, or "" when no make returned one. Its error wraps

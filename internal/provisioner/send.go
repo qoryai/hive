@@ -67,7 +67,8 @@ const retryLine = "a try failed, so the client sends the request again after the
 // status, a 429 among them, or with any other signed server error: such a try changes
 // no state, and the client sends the request again after a wait that doubles from
 // [firstWait]. After the last try, the failure is the error. Once ctx is done, its
-// error is the error, and the client logs and sends nothing more. The body of every
+// error is the error, and the client logs and sends nothing more, except that a try of a
+// claim runs to its answer or its timeout, and do returns that answer. The body of every
 // answer that do does not return is cleared.
 func (c *Client) do(ctx context.Context, req request) (*answer, error) {
 	b, err := json.Marshal(req.body(""))
@@ -77,6 +78,12 @@ func (c *Client) do(ctx context.Context, req request) (*answer, error) {
 	id := http.MethodPost + " " + c.cfg.URL + req.path + "\n" + string(b)
 	if secret(id) {
 		return nil, fmt.Errorf("report this defect in the provisioner: %s: the request contains what looks like an access key secret, a run key or a run code, so the client did not send it", req.what)
+	}
+	sendCtx := ctx
+	if req.kind == kindClaim {
+		// Qory Apiary keeps a claim open after its connection closes. Work that such a
+		// claim takes waits until its lease ends.
+		sendCtx = context.WithoutCancel(ctx)
 	}
 	wait := firstWait
 	for try := 1; ; try++ {
@@ -88,7 +95,7 @@ func (c *Client) do(ctx context.Context, req request) (*answer, error) {
 		if err != nil {
 			return nil, err
 		}
-		ans, err := c.send(ctx, req, body)
+		ans, err := c.send(sendCtx, req, body)
 		if ans != nil {
 			ans.resent = try > 1
 		}
